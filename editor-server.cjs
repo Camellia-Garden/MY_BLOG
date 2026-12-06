@@ -130,7 +130,7 @@ http.createServer((req,res) => {
         } else if (payload.kind === 'post') {
           if (!Array.isArray(data.posts)) data.posts = initial.posts;
           const slug = text(payload.slug,80); if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error('文章标识只能包含小写字母、数字和连字符');
-          const title = text(payload.title,150), content = text(payload.body,200000); if (!title || !content) throw new Error('请填写标题和文章内容');
+          const title = text(payload.title,150), content = text(payload.body,200000); if (!title || (!content && payload.backgroundImagePending !== true)) throw new Error('请填写标题和文章内容');
           const index = data.posts.findIndex(p => p.slug === slug), old = data.posts[index];
           const cover = imagePath(payload.cover || '');
           const section = payload.section === undefined ? (old?.section === 'talk' ? 'talk' : 'posts') : payload.section;
@@ -139,7 +139,7 @@ http.createServer((req,res) => {
           const next = {...scheduleValue(old),private:isPrivate,slug,title,date:old?.date || nowMinute(),category:text(payload.category,40) || '随笔',tags:list(payload.tags),excerpt:text(payload.excerpt,300),reading:old?.reading || '阅读文章',body:content,cover,section};
           const comparable = old && {...(old.scheduledAt ? {scheduledAt:old.scheduledAt,scheduledId:old.scheduledId} : {}),private:!!old.private,slug:old.slug,title:old.title,date:old.date,category:old.category,tags:old.tags || [],excerpt:old.excerpt,reading:old.reading || '阅读文章',body:postBody(old).trim(),cover:old.cover || '',section:old.section === 'talk' ? 'talk' : 'posts'};
           if (isPrivate) setHistoryPrivacy('post',slug,true); else if (old?.private) setHistoryPrivacy('post',slug,false);
-          if (JSON.stringify(next) !== JSON.stringify(comparable)) { if (index < 0) data.posts.unshift(next); else data.posts[index] = next; if (!isPrivate && !next.scheduledAt) { data.activity[today()] = (data.activity[today()] || 0) + 1; recordUpdate(data,{type:'post',action:index < 0 || old?.scheduledAt ? 'create' : 'update',slug,title,section}); } }
+          if (JSON.stringify(next) !== JSON.stringify(comparable)) { if (index < 0) data.posts.unshift(next); else data.posts[index] = next; if (!isPrivate && !next.scheduledAt && payload.skipContribution !== true) { data.activity[today()] = (data.activity[today()] || 0) + 1; recordUpdate(data,{type:'post',action:index < 0 || old?.scheduledAt ? 'create' : 'update',slug,title,section}); } }
         } else if (payload.kind === 'moment') {
           if (!Array.isArray(data.moments)) data.moments = initial.moments;
           const content = text(payload.text,5000); if (!content) throw new Error('请填写动态内容');

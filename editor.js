@@ -32,8 +32,9 @@
     option(as,'-1','＋ 新建相册'); data.albums.forEach((a,i) => option(as,String(i),(a.private ? '🔒 ' : '') + (a.scheduledAt ? '⏰ 待发布 · ' : '') + a.title));
     for (const [select,value] of [[ps,pv],[ms,mv],[rs,rv],[as,av]]) if ([...select.options].some(o => o.value === value)) select.value = value;
   }
-  function loadPost() { const p = data.posts.find(item => item.slug === posts.elements.selection.value); for (const key of ['slug','title','category','excerpt','body']) posts.elements[key].value = p?.[key] || ''; posts.elements.tags.value = (p?.tags || []).join(', '); posts.elements.section.value = p ? (p.section === 'talk' ? 'talk' : 'posts') : (params.get('section') === 'talk' ? 'talk' : 'posts'); posts.elements.slug.readOnly = !!p; posts.elements.private.checked = !!p?.private; showSchedule(posts,p); postCover = p?.cover || ''; byId('delete-post').hidden = !p; imagePreviews(); }
   function loadMoment() { const m = data.moments[Number(moments.elements.selection.value)]; moments.elements.text.value = m?.text || ''; moments.elements.mood.value = m?.mood || ''; moments.elements.tags.value = (m?.tags || []).join(', '); moments.elements.private.checked = !!m?.private; showSchedule(moments,m); momentImages = [...(m?.images || [])]; byId('delete-moment').hidden = !m; imagePreviews(); }
+  let loadedPostSelection = '', postEditRevision = 0, postSavedRevision = null;
+  function loadPost() { const p = data.posts.find(item => item.slug === posts.elements.selection.value); loadedPostSelection = posts.elements.selection.value; for (const key of ['slug','title','category','excerpt','body']) posts.elements[key].value = p?.[key] || ''; observedPostBody = posts.elements.body.value; posts.elements.tags.value = (p?.tags || []).join(', '); posts.elements.section.value = p ? (p.section === 'talk' ? 'talk' : 'posts') : (params.get('section') === 'talk' ? 'talk' : 'posts'); posts.elements.slug.readOnly = !!p; posts.elements.private.checked = !!p?.private; showSchedule(posts,p); postCover = p?.cover || ''; byId('delete-post').hidden = !p; imagePreviews(); }
   let loadedAlbumSelection = '-1', loadedAlbumSnapshot = null;
   function loadAlbum() { loadedAlbumSelection = albums.elements.selection.value; const a = data.albums[Number(albums.elements.selection.value)]; loadedAlbumSnapshot = a ? JSON.parse(JSON.stringify(a)) : null; albums.elements.title.value = a?.title || ''; albums.elements.description.value = a?.description || ''; albums.elements.private.checked = !!a?.private; showSchedule(albums,a); albumImages = [...(a?.images || [])]; byId('delete-album').hidden = !a; imagePreviews(); }
   function imagePreviews() {
@@ -47,6 +48,131 @@
     const image = await new Promise((resolve,reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('图片读取失败')); reader.readAsDataURL(file); });
     const res = await fetch('/api/image',{method:'POST',headers:{'Content-Type':'application/json','X-Blog-Editor':'1'},body:JSON.stringify({image})}); const result = await res.json(); if (!res.ok) throw new Error(result.error || '图片上传失败'); return result.url;
   }
+  const postUploadMarker = id => `<!-- blog-image-upload:${id} -->`;
+  const stripPostUploadMarkers = body => body.replace(/<!-- blog-image-upload:[a-f0-9-]+ -->/g,'');
+  let postImageJobs = [], postImageUploadPromise = null, postImageSaving = false, postSavedImageDraft = null;
+  let observedPostBody = posts.elements.body.value;
+  function reconcilePostImageAnchors() {
+    const next = posts.elements.body.value, previous = observedPostBody;
+    if (next === previous) return;
+    let prefix = 0; while (prefix < previous.length && prefix < next.length && previous[prefix] === next[prefix]) prefix++;
+    let suffix = 0; while (suffix < previous.length - prefix && suffix < next.length - prefix && previous[previous.length - 1 - suffix] === next[next.length - 1 - suffix]) suffix++;
+    const oldEnd = previous.length - suffix, delta = next.length - previous.length;
+    for (const job of postImageJobs) if (job.kind === 'body' && job.attach && ['uploading','failed'].includes(job.status)) {
+      if (oldEnd <= job.anchor && (prefix === oldEnd || prefix > job.anchor || oldEnd < job.anchor)) job.anchor += delta;
+      else if (prefix <= job.anchor && job.anchor <= oldEnd) job.attach = false;
+    }
+    observedPostBody = next;
+  }
+  function postImageState(state,text) {
+    window.blogPostUnsaved = state !== 'saved' && state !== 'cancelled';
+    const failed = postImageJobs.some(job => job.status === 'failed');
+    byId('post-image-retry').hidden = !failed; byId('post-image-discard').hidden = !failed;
+    if (window.parent !== window) window.parent.postMessage({type:'blog-post-background',state,text},location.origin);
+  }
+  function setPostJobStatus(job,status,detail='') {
+    job.status = status;
+    if (job.row) job.row.textContent = `${job.file.name}：${detail || ({pending:'等待上传',uploading:'上传中…',done:'已上传',failed:'上传失败',discarded:'已放弃'}[status] || status)}`;
+  }
+  function postJobsForSave() {
+    return postImageJobs.filter(job => job.attach && ['uploading','failed'].includes(job.status) && (job.kind === 'cover' || Number.isInteger(job.anchor)));
+  }
+  function postSnapshot(post) {
+    if (!post) return '';
+    const clean = value => String(value ?? '').trim();
+    return JSON.stringify({slug:post.slug,title:clean(post.title),category:clean(post.category)||'随笔',tags:(post.tags||[]).map(clean).filter(Boolean),excerpt:clean(post.excerpt),body:clean(post.body),cover:post.cover||'',section:post.section==='talk'?'talk':'posts',private:!!post.private,scheduledAt:post.scheduledAt||''});
+  }
+  function postBackgroundText() {
+    const failed = postImageJobs.filter(job => job.status === 'failed').length;
+    if (failed) return `${failed} 张图片上传失败，可重试或放弃`;
+    const running = postImageJobs.filter(job => job.status === 'uploading' || job.status === 'pending').length;
+    if (running) return `文章图片后台上传中 ${postImageJobs.filter(job => job.status === 'done').length}/${postImageJobs.length}`;
+    return postSavedImageDraft ? '图片已上传，正在自动补存文章…' : '图片已上传，请保存文章';
+  }
+  async function persistSavedPostImages() {
+    const draft = postSavedImageDraft;
+    if (!draft || postImageSaving) return;
+    const jobs = draft.jobIds.map(id => postImageJobs.find(job => job.id === id)).filter(Boolean);
+    if (jobs.some(job => job.status === 'uploading' || job.status === 'pending' || job.status === 'failed')) return;
+    postImageSaving = true; postImageState('saving','图片已上传，正在自动补存文章…');
+    try {
+      await load();
+      const current = data.posts.find(post => post.slug === draft.payload.slug);
+      if (!current || postSnapshot(current) !== draft.baseline) throw new Error('文章已在其他位置更新。图片已上传，请重新打开文章并保存。');
+      let body = draft.body; let cover = draft.payload.cover;
+      for (const job of jobs) {
+        if (job.kind === 'cover') { if (job.status === 'done' && job.attach) cover = job.url; }
+        else if (job.status === 'done' && job.attach) body = body.replace(job.marker,`\n![文章图片](${job.url})\n`);
+        else body = body.replace(job.marker,'');
+      }
+      body = stripPostUploadMarkers(body);
+      const payload = {...draft.payload,body,cover,skipContribution:draft.baseChanged};
+      if (!body.trim() && cover) payload.backgroundImagePending = true; else delete payload.backgroundImagePending;
+      await save(payload);
+      postSavedImageDraft = null; postImageJobs = postImageJobs.filter(job => !['done','discarded'].includes(job.status));
+      if (postEditRevision === draft.revision) { message('文章已保存，后台上传的图片也已补入。'); postImageState('saved','文章和图片已保存'); }
+      else { message('图片已补入已保存文章；之后的编辑尚未保存，请再保存一次。'); postImageState('awaiting-save','图片已补入，另有编辑尚未保存'); }
+    } catch(error) {
+      if (error.saveSucceeded) { postSavedImageDraft = null; postImageJobs = postImageJobs.filter(job => !['done','discarded'].includes(job.status)); message(error.message,true); postImageState('saved','图片已保存，请刷新页面查看'); }
+      else { message(error.message || '图片上传完成，但文章自动补存失败；请重新打开文章后保存。',true); postImageState('failed',error.message || '图片上传完成，但文章自动补存失败；请重新打开文章后保存。'); }
+    } finally { postImageSaving = false; }
+  }
+  function startPostImageUploads(jobs) {
+    if (!jobs.length || postImageUploadPromise) return;
+    for (const job of jobs) setPostJobStatus(job,'uploading');
+    postImageState('uploading',postBackgroundText());
+    postImageUploadPromise = (async () => {
+      let next = 0;
+      async function runQueue() {
+        while (next < jobs.length) {
+          const job = jobs[next++];
+          try {
+            job.url = await upload(job.file); setPostJobStatus(job,'done');
+            if (!job.attach) continue;
+            if (job.kind === 'cover') { postCover = job.url; imagePreviews(); }
+            else {
+              const body = posts.elements.body, at = Math.max(0,Math.min(job.anchor,body.value.length));
+              body.setRangeText(`\n![文章图片](${job.url})\n`,at,at,'end'); reconcilePostImageAnchors();
+            }
+          } catch(error) { job.error = error.message || '上传失败'; setPostJobStatus(job,job.attach?'failed':'discarded',job.error); }
+          postImageState('uploading',postBackgroundText());
+        }
+      }
+      await Promise.all(Array.from({length:Math.min(2,jobs.length)},runQueue));
+    })().finally(async () => {
+      postImageUploadPromise = null;
+      if (postImageJobs.some(job => job.status === 'failed')) postImageState('failed',postBackgroundText());
+      else if (postSavedImageDraft) await persistSavedPostImages();
+      else if (postImageJobs.some(job => job.status === 'done' && job.attach)) postImageState('awaiting-save',postBackgroundText());
+      else { const unsaved=postSavedRevision===null||postEditRevision!==postSavedRevision; postImageJobs=[]; postImageState(unsaved?'awaiting-save':'saved',unsaved?'图片任务已结束，请保存文章':'后台图片任务已结束'); }
+    });
+  }
+  function addPostImageFiles(files,kind,position=0) {
+    if (!files.length) return;
+    if (postImageUploadPromise || postImageSaving || postImageJobs.some(job => job.status === 'failed')) { message('请先等待当前图片上传完成，或先重试/放弃失败图片。',true); return; }
+    const jobs = files.map(file => ({id:crypto.randomUUID(),file,kind,status:'pending',attach:true,row:null}));
+    if (kind === 'body') for (const job of jobs) job.anchor = position;
+    const progress = byId('post-upload-progress');
+    for (const job of jobs) { job.row = document.createElement('div'); progress.append(job.row); setPostJobStatus(job,'pending'); }
+    postImageJobs.push(...jobs);
+    startPostImageUploads(jobs);
+  }
+  byId('post-image-retry').addEventListener('click',() => startPostImageUploads(postImageJobs.filter(job => job.status === 'failed')));
+  byId('post-image-discard').addEventListener('click',() => {
+    const failed = postImageJobs.filter(job => job.status === 'failed');
+    for (const job of failed) {
+      job.attach = false; setPostJobStatus(job,'discarded');
+      if (job.kind === 'body' && postSavedImageDraft && job.marker) postSavedImageDraft.body = postSavedImageDraft.body.replace(job.marker,'');
+    }
+    if (postSavedImageDraft) {
+      postSavedImageDraft.jobIds = postSavedImageDraft.jobIds.filter(id => !failed.some(job => job.id === id));
+      if (postSavedImageDraft.jobIds.length || postSavedImageDraft.payload.body.trim() || postSavedImageDraft.payload.cover) persistSavedPostImages();
+      else { postSavedImageDraft=null; postImageState('awaiting-save','图片已放弃，请补充正文后保存'); message('图片已放弃，请补充正文内容后保存文章。',true); }
+    }
+    else if (!postImageJobs.some(job => job.status === 'uploading' || job.status === 'pending')) postImageState('awaiting-save','已放弃失败图片，请保存文章');
+    message('已放弃失败图片；其他图片会继续处理。');
+  });
+  window.addEventListener('beforeunload',event => { if (window.blogPostUnsaved) { event.preventDefault(); event.returnValue = ''; } });
   async function uploadFiles(input, callback) {
     if (uploading) return; uploading = true; const buttons = document.querySelectorAll('button[type=submit]'); buttons.forEach(button => button.disabled = true); message('正在添加图片…');
     try { for (const file of input.files) await callback(await upload(file)); message('图片已添加，请保存内容。'); } catch(error) { message(error.message,true); } finally { input.value = ''; uploading = false; buttons.forEach(button => button.disabled = button.form === moments && !byId('moment-service-warning').hidden); }
@@ -62,9 +188,15 @@
     const level = Number(button.dataset.postFormat), prefix = level ? '#'.repeat(level) + ' ' : '';
     field.setRangeText(prefix + line, start, end, 'end'); field.focus();
   });
-  byId('post-cover-file').addEventListener('change', e => uploadFiles(e.target, async url => { postCover = url; imagePreviews(); }));
-  byId('remove-post-cover').addEventListener('click', () => { postCover = ''; imagePreviews(); });
-  byId('post-image-file').addEventListener('change', e => { const field = posts.elements.body; let position = field.selectionStart; uploadFiles(e.target, async url => { const value = `\n![文章图片](${url})\n`; field.setRangeText(value, position, position, 'end'); position += value.length; }); });
+  byId('post-cover-file').addEventListener('change', e => { const input=e.target, files=Array.from(input.files); input.value=''; if (files.length > 1) { message('封面一次只能选择一张图片。',true); return; } addPostImageFiles(files,'cover'); });
+  byId('remove-post-cover').addEventListener('click', () => {
+    if(postImageSaving){message('文章正在保存，请稍后再调整封面。',true);return;}
+    postCover=''; postEditRevision++;
+    const pending=postImageJobs.find(job=>job.kind==='cover'&&['uploading','failed'].includes(job.status));
+    if(pending){pending.attach=false;if(pending.status==='failed')setPostJobStatus(pending,'discarded');if(postSavedImageDraft){const hasBody=postSavedImageDraft.payload.body.trim();postSavedImageDraft.jobIds=postSavedImageDraft.jobIds.filter(id=>id!==pending.id);if(!postSavedImageDraft.jobIds.length){postSavedImageDraft=null;if(!hasBody){message('封面已移除，请补充正文内容后保存文章。',true);postImageState('awaiting-save','封面已移除，请补充正文后保存');}}}}
+    imagePreviews(); if(!postImageUploadPromise&&window.blogPostUnsaved)postImageState('awaiting-save','请保存文章以应用封面更改');
+  });
+  byId('post-image-file').addEventListener('change', e => { const input=e.target, files=Array.from(input.files), position=posts.elements.body.selectionStart; input.value=''; addPostImageFiles(files,'body',position); });
   byId('moment-image-file').addEventListener('change', e => { if (momentImages.length + e.target.files.length > 9) { message('一条动态最多添加 9 张图片',true); e.target.value = ''; return; } uploadFiles(e.target, async url => { momentImages.push(url); imagePreviews(); }); });
   const ALBUM_TARGET_BYTES = 5 * 1024 * 1024;
   function readPhoto(source) {
@@ -181,10 +313,41 @@
   byId('cover-file').addEventListener('change', e => { const file=e.target.files[0]; if (!file) return; if(file.size>3*1024*1024 || !['image/png','image/jpeg','image/webp','image/gif'].includes(file.type)){message('请选择不超过 3 MB 的 PNG、JPG、WebP 或 GIF 图片。',true);e.target.value='';return} const reader=new FileReader(); reader.onload=()=>{coverWallpaper=reader.result}; reader.readAsDataURL(file); });
   byId('remove-cover').addEventListener('click',()=>{coverWallpaper='';byId('cover-file').value='';message('已选择默认壁纸，保存后生效。');});
   profile.addEventListener('submit',async e => { e.preventDefault(); try { await save({kind:'profile',name:profile.elements.name.value,signature:profile.elements.signature.value,tags:tags(profile.elements.tags.value),title:profile.elements.title.value,description:profile.elements.description.value,coverQuote:profile.elements.coverQuote.value,coverAuthor:profile.elements.coverAuthor.value,coverWallpaper,avatar}); } catch(error) { message(error.message,true); } });
-  posts.elements.selection.addEventListener('change',loadPost); moments.elements.selection.addEventListener('change',loadMoment); projects.elements.selection.addEventListener('change',loadProject); albums.elements.selection.addEventListener('change',() => { if (window.blogAlbumUnsaved) { albums.elements.selection.value = loadedAlbumSelection; message('请先完成当前相册的上传和保存，再切换相册。',true); return; } loadAlbum(); });
-  posts.addEventListener('submit',async e => { e.preventDefault(); try { const payload = {kind:'post'}; for (const key of ['slug','title','category','excerpt','body','section']) payload[key] = posts.elements[key].value; payload.tags = tags(posts.elements.tags.value); payload.cover = postCover; payload.private = posts.elements.private.checked; payload.scheduledAt = readSchedule(posts); await save(payload); posts.elements.selection.value = payload.slug; loadPost(); } catch(error) { message(error.message,true); } });
+  posts.elements.selection.addEventListener('change',() => { if (window.blogPostUnsaved) { posts.elements.selection.value = loadedPostSelection; message('文章图片仍在后台处理，请完成保存或重试后再切换文章。',true); return; } loadPost(); }); moments.elements.selection.addEventListener('change',loadMoment); projects.elements.selection.addEventListener('change',loadProject); albums.elements.selection.addEventListener('change',() => { if (window.blogAlbumUnsaved) { albums.elements.selection.value = loadedAlbumSelection; message('请先完成当前相册的上传和保存，再切换相册。',true); return; } loadAlbum(); });
+  posts.addEventListener('input',event => { if(event.target===posts.elements.body){reconcilePostImageAnchors();postEditRevision++;} }); posts.addEventListener('change',() => { postEditRevision++; });
+  posts.addEventListener('submit',async e => {
+    e.preventDefault(); if (postImageSaving) return;
+    let scheduledAt; try { scheduledAt = readSchedule(posts); } catch(error) { message(error.message,true); return; }
+    const rawBody = posts.elements.body.value, trackedJobs = postJobsForSave();
+    const payload = {kind:'post'}; for (const key of ['slug','title','category','excerpt','section']) payload[key] = posts.elements[key].value;
+    payload.body = stripPostUploadMarkers(rawBody); payload.tags = tags(posts.elements.tags.value); payload.cover = postCover; payload.private = posts.elements.private.checked; payload.scheduledAt = scheduledAt;
+    if (!payload.body.trim() && trackedJobs.length) payload.backgroundImagePending = true;
+    const draftBody = [...trackedJobs].filter(job=>job.kind==='body'&&job.attach).sort((a,b)=>b.anchor-a.anchor).reduce((body,job)=>{job.marker=postUploadMarker(job.id);return body.slice(0,job.anchor)+`\n${job.marker}\n`+body.slice(job.anchor);},rawBody);
+    const savedBefore = data.posts.find(post=>post.slug===payload.slug), baseChanged = !savedBefore || postSnapshot(savedBefore)!==postSnapshot(payload);
+    postImageSaving = true; posts.querySelector('button[type="submit"]').disabled = true;
+    const submittedRevision = postEditRevision;
+    let accepted = false, needsBackgroundSave = false, savedWarning = '';
+    try {
+      try { await save(payload); accepted = true; }
+      catch(error) { if (!error.saveSucceeded) throw error; accepted = true; savedWarning = error.message; await load().catch(() => {}); }
+      postSavedRevision = submittedRevision;
+      posts.elements.selection.value = payload.slug; loadedPostSelection = payload.slug;
+      if (trackedJobs.length) {
+        const savedPost = data.posts.find(post => post.slug === payload.slug);
+        postSavedImageDraft = {payload:{...payload},body:draftBody,jobIds:trackedJobs.map(job => job.id),baseline:postSnapshot(savedPost),revision:submittedRevision,baseChanged};
+        needsBackgroundSave = true; postImageState(trackedJobs.some(job => job.status === 'failed') ? 'failed' : 'saving',trackedJobs.some(job => job.status === 'failed') ? postBackgroundText() : '文章已保存；图片上传完成后会自动补入。');
+        message(savedWarning || '文章已保存；图片上传完成后会自动补入。',!!savedWarning);
+      } else {
+        postSavedImageDraft = null;
+        if (postImageJobs.length || window.blogPostUnsaved) { postImageJobs = []; postImageState(postEditRevision === submittedRevision ? 'saved' : 'awaiting-save',postEditRevision === submittedRevision ? '文章已保存' : '保存后还有未提交的编辑'); }
+        message(savedWarning || '已保存，关闭面板后页面会更新。',!!savedWarning);
+      }
+    } catch(error) { message(error.message,true); }
+    finally { postImageSaving = false; posts.querySelector('button[type="submit"]').disabled = false; }
+    if (accepted && needsBackgroundSave) await persistSavedPostImages();
+  });
   moments.addEventListener('submit',async e => { e.preventDefault(); if (!byId('moment-service-warning').hidden) { message('请先重新启动博客编辑器。',true); return; } try { const index = Number(moments.elements.selection.value); await save({kind:'moment',index,text:moments.elements.text.value,mood:moments.elements.mood.value,tags:tags(moments.elements.tags.value),images:momentImages,private:moments.elements.private.checked,scheduledAt:readSchedule(moments)}); moments.elements.selection.value = String(index < 0 ? 0 : index); loadMoment(); } catch(error) { message(error.message,true); } });
-  byId('delete-post').addEventListener('click',async () => { const p = data.posts.find(item => item.slug === posts.elements.selection.value); if (!p || !confirm(`确定删除文章“${p.title}”？删除后无法从编辑器恢复。`)) return; try { await save({kind:'delete-post',slug:p.slug}); posts.elements.selection.value = ''; loadPost(); message('文章已删除，上传的图片文件保留在本机。'); } catch(error) { message(error.message,true); } });
+  byId('delete-post').addEventListener('click',async () => { if (window.blogPostUnsaved) { message('文章图片仍在后台处理，请完成保存或重试后再删除。',true); return; } const p = data.posts.find(item => item.slug === posts.elements.selection.value); if (!p || !confirm(`确定删除文章“${p.title}”？删除后无法从编辑器恢复。`)) return; try { await save({kind:'delete-post',slug:p.slug}); posts.elements.selection.value = ''; loadPost(); message('文章已删除，上传的图片文件保留在本机。'); } catch(error) { message(error.message,true); } });
   byId('delete-moment').addEventListener('click',async () => { const index = Number(moments.elements.selection.value), m = data.moments[index]; if (!m || !confirm('确定删除这条动态？删除后无法从编辑器恢复。')) return; try { await save({kind:'delete-moment',index,date:m.date,text:m.text}); moments.elements.selection.value = '-1'; loadMoment(); message('动态已删除，上传的图片文件保留在本机。'); } catch(error) { message(error.message,true); } });
   byId('delete-album').addEventListener('click',async () => { if (window.blogAlbumUnsaved) { message('请先完成当前相册的上传和保存。',true); return; } const index = Number(albums.elements.selection.value), album = data.albums[index]; if (!album || !confirm(`确定删除相册“${album.title}”？删除后无法从编辑器恢复。`)) return; try { await save({kind:'delete-album',index,album}); albums.elements.selection.value = '-1'; loadAlbum(); message('相册已删除，上传的图片文件保留在本机。'); } catch(error) { message(error.message,true); } });
   albums.addEventListener('submit',async e => {

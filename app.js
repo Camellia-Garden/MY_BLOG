@@ -321,7 +321,7 @@
       const slug = route.startsWith('post/') ? `&slug=${encodeURIComponent(decodeURIComponent(route.slice(5)))}` : '';
       frame.src = `/editor?panel=${panel}${slug}${section === 'talk' ? '&section=talk' : ''}&embedded=1`;
       let saved = false, pending = false, disposed = false;
-      function hasPending() { try { return pending || !!frame.contentWindow?.blogAlbumUnsaved; } catch { return pending; } }
+      function hasPending() { try { return pending || !!frame.contentWindow?.blogAlbumUnsaved || !!frame.contentWindow?.blogPostUnsaved; } catch { return pending; } }
       function cleanup() { if (disposed) return; disposed = true; window.removeEventListener('message',onMessage); dialog.remove(); if (activeEditor?.dialog === dialog) activeEditor = null; }
       async function refreshSaved() {
         if (!saved) return;
@@ -338,7 +338,7 @@
       const onMessage = event => {
         if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
         if (event.data?.type === 'blog-editor-saved') { saved = true; return; }
-        if (event.data?.type !== 'blog-album-background') return;
+        if (event.data?.type !== 'blog-album-background' && event.data?.type !== 'blog-post-background') return;
         const state = event.data.state;
         pending = state !== 'saved' && state !== 'cancelled';
         status.textContent = event.data.text || '查看相册上传状态';

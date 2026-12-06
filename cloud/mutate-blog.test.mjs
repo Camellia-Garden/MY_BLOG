@@ -15,6 +15,23 @@ test('post create, update and stale deletion preserve other content', () => {
   assert.equal(updated.activityLog[0].action, 'update');
   assert.throws(() => applyMutation(updated, {kind:'delete-post',slug:'missing'}), /不存在/);
 });
+test('pending inline images allow a temporary empty body without persisting upload metadata', () => {
+  const payload = {kind:'post',slug:'image-only',title:'图片文章',body:'',category:'随笔',tags:[],excerpt:'',cover:'',section:'posts',backgroundImagePending:true};
+  const created = applyMutation(empty(),payload);
+  assert.equal(created.posts[0].body,'');
+  assert.equal(Object.hasOwn(created.posts[0],'backgroundImagePending'),false);
+  assert.throws(() => applyMutation(empty(),{...payload,backgroundImagePending:false}),/标题和文章内容/);
+  const coverOnly = applyMutation(empty(),{...payload,cover:'/personal/uploads/12345678-1234-1234-1234-123456789abc.png'});
+  assert.equal(coverOnly.posts[0].cover,'/personal/uploads/12345678-1234-1234-1234-123456789abc.png');
+  assert.equal(Object.hasOwn(coverOnly.posts[0],'backgroundImagePending'),false);
+});
+test('background image attachment does not count twice after the article text was saved', () => {
+  const initial = {kind:'post',slug:'image-patch',title:'图片文章',body:'正文已修改',category:'随笔',tags:[],excerpt:'',cover:'',section:'posts'};
+  const saved = applyMutation(empty(),initial);
+  const updated = applyMutation(saved,{...initial,body:'正文已修改\n\n![文章图片](/personal/uploads/12345678-1234-1234-1234-123456789abc.png)',skipContribution:true});
+  assert.equal(updated.activityLog.length,1);
+  assert.equal(Object.hasOwn(updated.posts[0],'skipContribution'),false);
+});
 test('album mutations reject stale deletes and invalid image paths', () => {
   const album = {kind:'album',index:-1,title:'相册',description:'',images:[]};
   const created = applyMutation(empty(), album);
