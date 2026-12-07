@@ -252,6 +252,95 @@
       app.querySelector('.updates-heading').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',block:'start'});
     });
   }
+  let disposeArticleNavigation = () => {};
+  function mountArticleNavigation(body, headings) {
+    const desktop = app.querySelector('.article-toc'), mobile = app.querySelector('.article-mobile-toc');
+    const roots = [], stack = [], nodes = new Map(), links = new Map(), branches = new Map();
+    for (const heading of headings) {
+      const target = body.querySelector('#' + heading.id);
+      if (!target) continue;
+      while (stack.length && stack.at(-1).level >= heading.level) stack.pop();
+      const node = {...heading, target, parent:stack.at(-1), children:[]};
+      (node.parent ? node.parent.children : roots).push(node); nodes.set(node.id, node); stack.push(node);
+      target.setAttribute('tabindex', '-1');
+    }
+    if (!nodes.size) return () => {};
+    const events = new AbortController(), {signal} = events;
+    const collapsed = new Set(); let active = '', frame = 0, selected = null;
+    function setExpanded(id, expanded) {
+      if (expanded) collapsed.delete(id); else collapsed.add(id);
+      for (const {toggle, list} of branches.get(id) || []) {
+        list.hidden = !expanded; toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.setAttribute('aria-label', (expanded ? '收起：' : '展开：') + nodes.get(id).title);
+        toggle.textContent = expanded ? '▾' : '▸';
+      }
+    }
+    function build(items, prefix) {
+      const list = document.createElement('ul'); list.className = 'toc-tree';
+      for (const node of items) {
+        const item = document.createElement('li'), row = document.createElement('div'); row.className = 'toc-row';
+        const link = document.createElement('button'); link.type = 'button'; link.className = 'toc-link toc-level-' + node.level;
+        link.dataset.id = node.id; link.textContent = node.title || '未命名标题';
+        if (!links.has(node.id)) links.set(node.id, []); links.get(node.id).push(link);
+        if (node.children.length) {
+          const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'toc-branch'; toggle.dataset.branch = node.id;
+          const children = build(node.children, prefix); children.id = prefix + '-' + node.id;
+          toggle.setAttribute('aria-controls', children.id);
+          if (!branches.has(node.id)) branches.set(node.id, []); branches.get(node.id).push({toggle,list:children});
+          row.append(toggle,link); item.append(row,children);
+        } else { row.classList.add('toc-leaf'); row.append(link); item.append(row); }
+        list.append(item);
+      }
+      return list;
+    }
+    const heading = document.createElement('h2'); heading.textContent = '文章目录';
+    const hint = document.createElement('p'); hint.className = 'toc-hint'; hint.textContent = '点击标题定位 · ' + nodes.size + ' 个标题';
+    const outline = document.createElement('div'); outline.className = 'toc-outline'; outline.append(build(roots, 'toc-desktop'));
+    desktop.replaceChildren(heading,hint,outline); desktop.hidden = false; desktop.parentElement.prepend(desktop);
+    const mobileNav = mobile.querySelector('nav'); mobileNav.className = 'toc-outline'; mobileNav.replaceChildren(build(roots, 'toc-mobile'));
+    mobile.querySelector('summary').textContent = '文章目录 · ' + nodes.size; mobile.hidden = false;
+    // Keep the fixed mobile panel outside the article's clipping/scroll containers.
+    app.querySelector('.article-page').append(mobile);
+    for (const id of branches.keys()) setExpanded(id, true);
+    function mark(id) {
+      if (id === active) return;
+      for (const button of links.get(active) || []) button.removeAttribute('aria-current');
+      active = id;
+      for (let parent = nodes.get(id)?.parent; parent; parent = parent.parent) setExpanded(parent.id, true);
+      for (const button of links.get(id) || []) {
+        button.setAttribute('aria-current', 'location');
+        const panel = button.closest('.toc-outline'), rect = button.getBoundingClientRect(), bounds = panel.getBoundingClientRect();
+        if (panel.clientHeight && rect.height) {
+          if (rect.top < bounds.top) panel.scrollTop += rect.top - bounds.top - 6;
+          else if (rect.bottom > bounds.bottom) panel.scrollTop += rect.bottom - bounds.bottom + 6;
+        }
+      }
+    }
+    function update() {
+      frame = 0;
+      if (!body.isConnected) return;
+      if (selected && Math.abs(window.scrollY - selected.y) < 2) { mark(selected.id); return; }
+      selected = null;
+      let current = roots[0].id;
+      for (const node of nodes.values()) { if (node.target.getBoundingClientRect().top <= 52) current = node.id; else break; }
+      mark(current);
+    }
+    function schedule() { if (!frame) frame = requestAnimationFrame(update); }
+    function click(event) {
+      const button = event.target.closest('button'); if (!button) return;
+      if (button.dataset.branch) { setExpanded(button.dataset.branch, collapsed.has(button.dataset.branch)); return; }
+      const node = nodes.get(button.dataset.id); if (!node) return;
+      mobile.open = false;
+      node.target.scrollIntoView({behavior:'instant',block:'start'}); node.target.focus({preventScroll:true});
+      selected = {id:node.id,y:window.scrollY}; mark(node.id);
+    }
+    desktop.addEventListener('click',click,{signal}); mobile.addEventListener('click',click,{signal});
+    document.addEventListener('pointerdown',event => { if (mobile.open && !mobile.contains(event.target)) mobile.open = false; },{signal});
+    document.addEventListener('keydown',event => { if (event.key === 'Escape' && mobile.open) { mobile.open = false; mobile.querySelector('summary').focus(); } },{signal});
+    window.addEventListener('scroll',schedule,{passive:true,signal}); window.addEventListener('resize',schedule,{signal});
+    const observer = new ResizeObserver(schedule); observer.observe(body); schedule();
+    return () => { events.abort(); observer.disconnect(); cancelAnimationFrame(frame); };
+  }
   async function postPage(slug) {
     const post = config.posts.find(p => p.slug === slug);
     if (!post) { app.innerHTML = `<section class="inner-page glass message"><h1>文章没有找到</h1><a href="#posts">← 返回文章列表</a></section>`; return; }
@@ -267,18 +356,12 @@
       const body = app.querySelector('.article-body');
       const rendered = await window.BlogContent.render(body, content, {legacy:post.contentFormat !== 'markdown-v2'});
       if (!body.isConnected || location.hash !== `#post/${encodeURIComponent(slug)}`) return;
-      const entries = rendered.headings;
-      if (entries.length) {
-        const links = entries.map(h => `<button type="button" class="toc-level-${h.level}" data-id="${h.id}">${esc(h.title)}</button>`).join('');
-        const toc = app.querySelector('.article-toc'); toc.hidden = false; toc.innerHTML = `<h2>文章目录</h2>${links}`;
-        const mobile = app.querySelector('.article-mobile-toc'); mobile.hidden = false; mobile.querySelector('nav').innerHTML = links;
-        [toc, mobile].forEach(container => container.addEventListener('click', e => { const button = e.target.closest('button[data-id]'); if (!button) return; const target = document.getElementById(button.dataset.id); if (target) target.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block:'start'}); }));
-      }
+      disposeArticleNavigation = mountArticleNavigation(body, rendered.headings);
       const group = config.posts.filter(p => postSection(p) === section), index = group.indexOf(post), neighbors = [group[index - 1],group[index + 1]];
       app.querySelector('.article-neighbors').innerHTML = neighbors.map((p,i) => p ? `<a href="#post/${encodeURIComponent(p.slug)}"><small>${i ? '下一篇 →' : '← 上一篇'}</small><strong>${esc(p.title)}</strong></a>` : '<span></span>').join('');
     } catch { const body = app.querySelector('.article-body'); if (body && location.hash === `#post/${encodeURIComponent(slug)}`) body.textContent = '文章加载失败。请通过本地服务器打开网站，并检查文章文件是否存在。'; }
   }
-  function render(preserveScroll = false) { app.querySelectorAll('.article-body').forEach(body => window.BlogContent.dispose(body)); const route = location.hash.slice(1) || 'home'; const foundPost = route.startsWith('post/') ? config.posts.find(p => encodeURIComponent(p.slug) === route.slice(5)) : null; const section = route.startsWith('post/') ? postSection(foundPost) : route.startsWith('album/') ? 'albums' : route.startsWith('project/') ? 'projects' : route; document.body.classList.toggle('home-active',route === 'home'); document.querySelectorAll('[data-nav]').forEach(a => { const active = a.dataset.nav === section; a.classList.toggle('active', active); if (active) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); }); if (route === 'home') home(); else if (route === 'posts' || route === 'talk') postsPage(route); else if (route === 'moments') momentsPage(); else if (route === 'albums') albumsPage(); else if (/^album\/\d+$/.test(route)) albumPage(Number(route.slice(6))); else if (route === 'projects') projectsPage(); else if (route.startsWith('project/')) { try { projectPage(decodeURIComponent(route.slice(8))); } catch { projectsPage(); } } else if (route === 'about') about(); else if (route.startsWith('post/')) { try { postPage(decodeURIComponent(route.slice(5))); } catch { postsPage(); } } else home(); if (!app.querySelector('.chosen-home')) addPageQuote(route); addEditButton(section, route); if (!preserveScroll) window.scrollTo(0,0); }
+  function render(preserveScroll = false) { disposeArticleNavigation(); disposeArticleNavigation = () => {}; app.querySelectorAll('.article-body').forEach(body => window.BlogContent.dispose(body)); const route = location.hash.slice(1) || 'home'; const foundPost = route.startsWith('post/') ? config.posts.find(p => encodeURIComponent(p.slug) === route.slice(5)) : null; const section = route.startsWith('post/') ? postSection(foundPost) : route.startsWith('album/') ? 'albums' : route.startsWith('project/') ? 'projects' : route; document.body.classList.toggle('home-active',route === 'home'); document.querySelectorAll('[data-nav]').forEach(a => { const active = a.dataset.nav === section; a.classList.toggle('active', active); if (active) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); }); if (route === 'home') home(); else if (route === 'posts' || route === 'talk') postsPage(route); else if (route === 'moments') momentsPage(); else if (route === 'albums') albumsPage(); else if (/^album\/\d+$/.test(route)) albumPage(Number(route.slice(6))); else if (route === 'projects') projectsPage(); else if (route.startsWith('project/')) { try { projectPage(decodeURIComponent(route.slice(8))); } catch { projectsPage(); } } else if (route === 'about') about(); else if (route.startsWith('post/')) { try { postPage(decodeURIComponent(route.slice(5))); } catch { postsPage(); } } else home(); if (!app.querySelector('.chosen-home')) addPageQuote(route); addEditButton(section, route); if (!preserveScroll) window.scrollTo(0,0); }
   let activeEditor = null;
   window.addEventListener('beforeunload', event => {
     if (activeEditor && activeEditor.hasPending()) { event.preventDefault(); event.returnValue = ''; }

@@ -5,6 +5,7 @@
     "build:content": "node scripts/build-content.mjs",
     "test:content": "node --test tests/*.test.mjs",
     "test:browser": "node tests/content-browser.mjs",
+    "test:navigation": "node tests/article-navigation-browser.mjs",
     "demo:content": "node scripts/content-demo.mjs"
   },
   "devDependencies": {
