@@ -28,6 +28,8 @@
 
 执行 `npm run demo:content` 可在 `http://127.0.0.1:4175/#post/content-showcase` 体验独立综合测试文章，编辑入口为 `http://127.0.0.1:4175/editor?panel=posts&slug=content-showcase`。演示数据保存在被忽略的 `.content-lab/demo/`，不会改动真实文章。常规运行使用已构建资源；开发重建需在根目录 `npm ci` 后执行 `npm run build:content`，云端仍使用 `npm run stage --prefix cloud`。
 
+2026-12-07 内容系统升级已发布到正式站；部署源码为 `326f3d4`，线上资源、旧文阅读和游客权限核验通过。本次无需迁移 D1 或导入个人数据。版本号、完整文件清单、测试结果及已知限制见上方改动报告。
+
 ## 文章与动态图片
 
 在编辑器的文章面板中选择封面，选择正文图片会在正文光标处插入 Markdown 图片；在动态面板可添加最多 9 张图片。支持 PNG、JPG、WebP、GIF，单张最大 10 MB。图片选定后立即保存在本机 `personal/uploads/`，内容还需点击保存；移除图片不会自动删除文件。首页最近文章会显示所选封面。请同时备份 `blog-data.js` 和 `personal/`，它们不会自动提交到 GitHub。

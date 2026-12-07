@@ -28,7 +28,7 @@ From the repository root, install and build content assets with `npm ci` and
 `npm run stage --prefix cloud`. Check `npm run test:content`,
 `npm test --prefix cloud` and `npm run test:browser`.
 From `cloud/`, first run `npx --no-install wrangler deploy --dry-run`, then
-`npx --no-install wrangler deploy` only when deployment is authorized.
+`npx --no-install wrangler deploy --keep-vars` only when deployment is authorized.
 Deploy the staged application shell; never place local test data or personal
 content in `public/`. Release outcomes are recorded in
 [`docs/CONTENT_GUIDE.md`](../docs/CONTENT_GUIDE.md).
