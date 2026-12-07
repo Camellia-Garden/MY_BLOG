@@ -6,7 +6,7 @@ images, GitHub OAuth authenticates the owner, and giscus provides comments.
 
 ## Local preparation
 
-1. Install Node 24 and run `npm install` in this directory.
+1. Install Node 24 and run `npm ci` in this directory.
 2. Run `npm run stage` to stage a public application shell in the ignored
    `public/` directory. This does not copy personal data or images.
 3. Run `npm test`. Tests use an in-memory database and fake credentials.
@@ -16,6 +16,22 @@ images, GitHub OAuth authenticates the owner, and giscus provides comments.
 ignored `migration-local-v2/` directory. The snapshot contains real personal
 data. `verify-migration.mjs` checks that snapshot against local source files.
 Never commit, share, or deploy that directory as static assets.
+
+## Updating the existing site
+
+The content rendering upgrade reuses the existing D1 schema, R2 bucket and OAuth
+configuration. Routine releases must not repeat the initial migration or import.
+Wrangler is pinned to 4.171.0 in this directory's lockfile.
+
+From the repository root, install and build content assets with `npm ci` and
+`npm run build:content`, then run `npm ci --prefix cloud` and
+`npm run stage --prefix cloud`. Check `npm run test:content`,
+`npm test --prefix cloud` and `npm run test:browser`.
+From `cloud/`, first run `npx --no-install wrangler deploy --dry-run`, then
+`npx --no-install wrangler deploy` only when deployment is authorized.
+Deploy the staged application shell; never place local test data or personal
+content in `public/`. Release outcomes are recorded in
+[`docs/CONTENT_GUIDE.md`](../docs/CONTENT_GUIDE.md).
 
 ## Cloud resources and security
 

@@ -11,13 +11,14 @@ function harness() {
   const submitStart = source.indexOf("  posts.addEventListener('submit'",end);
   const submitEnd = source.indexOf("  moments.addEventListener('submit'",submitStart);
   assert.ok(start >= 0 && end > start && inputStart > end && submitStart > inputStart && submitEnd > submitStart);
-  function node() { return {hidden:false,disabled:false,textContent:'',children:[],listeners:{},addEventListener(name,fn){this.listeners[name]=fn},replaceChildren(){this.children=[]},append(child){this.children.push(child)},setRangeText(text,start,end){this.value=this.value.slice(0,start)+text+this.value.slice(end);this.selectionStart=start+text.length}}; }
+  function node() { return {hidden:false,disabled:false,textContent:'',children:[],listeners:{},addEventListener(name,fn){this.listeners[name]=fn},dispatchEvent(event){this.listeners[event.type]?.(event)},replaceChildren(){this.children=[]},append(child){this.children.push(child)},setRangeText(text,start,end){this.value=this.value.slice(0,start)+text+this.value.slice(end);this.selectionStart=start+text.length}}; }
   const ids = Object.fromEntries(['post-image-retry','post-image-discard','post-upload-progress'].map(id=>[id,node()]));
   const submitButton = {disabled:false};
   const posts = {elements:{selection:{value:'example'},slug:{value:'example'},title:{value:'测试文章'},category:{value:'随笔'},excerpt:{value:''},section:{value:'posts'},body:Object.assign(node(),{value:'正文',selectionStart:2}),tags:{value:'测试'},private:{checked:false}},listeners:{},addEventListener(name,fn){this.listeners[name]=fn},querySelector(){return submitButton}};
   let id=0;
   const pendingUploads=[], saves=[], events=[], messages=[];
   const context={
+    Event,
     window:{parent:{postMessage(data){events.push(data)}},addEventListener(){}},
     location:{origin:'https://example.test'},
     document:{createElement:node},
@@ -38,7 +39,7 @@ function harness() {
     async save(payload){
       saves.push(structuredClone(payload));
       const index=context.data.posts.findIndex(post=>post.slug===payload.slug);
-      const next={...context.data.posts[index],slug:payload.slug,title:payload.title.trim(),category:payload.category.trim()||'随笔',tags:payload.tags,excerpt:payload.excerpt.trim(),body:payload.body.trim(),cover:payload.cover||'',section:payload.section,private:!!payload.private};
+      const next={...context.data.posts[index],slug:payload.slug,title:payload.title.trim(),category:payload.category.trim()||'随笔',tags:payload.tags,excerpt:payload.excerpt.trim(),body:payload.body,cover:payload.cover||'',section:payload.section,private:!!payload.private};
       if(payload.scheduledAt)next.scheduledAt=payload.scheduledAt;else delete next.scheduledAt;
       context.data.posts[index]=next;
     }

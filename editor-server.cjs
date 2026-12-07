@@ -6,9 +6,14 @@ const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
 const root = __dirname;
-const port = 4173;
+const port = Number(process.env.BLOG_LOCAL_PORT || 4173);
+if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('本地端口无效');
 const origin = `http://127.0.0.1:${port}`;
-const dataPath = path.join(root, 'blog-data.js');
+// An explicit separate directory lets acceptance tests save without touching
+// the author's content. Ordinary launches continue using the existing file.
+const dataRoot = process.env.BLOG_LOCAL_DATA_DIR ? path.resolve(process.env.BLOG_LOCAL_DATA_DIR) : root;
+fs.mkdirSync(dataRoot,{recursive:true});
+const dataPath = path.join(dataRoot, 'blog-data.js');
 if (!fs.existsSync(dataPath)) fs.copyFileSync(path.join(root, 'blog-data.example.js'), dataPath, fs.constants.COPYFILE_EXCL);
 const initialContext = {window:{}};
 vm.runInNewContext(fs.readFileSync(path.join(root, 'config.js'), 'utf8'), initialContext, {timeout:1000});
@@ -69,7 +74,7 @@ http.createServer((req,res) => {
         if (!signatures[match[1]]()) throw new Error('图片文件内容与格式不符');
         const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
         const name = `${crypto.randomUUID()}.${ext}`;
-        const dir = path.join(root, 'personal', 'uploads'); fs.mkdirSync(dir, {recursive:true});
+        const dir = path.join(dataRoot, 'personal', 'uploads'); fs.mkdirSync(dir, {recursive:true});
         fs.writeFileSync(path.join(dir,name),bytes,{flag:'wx'});
         reply(res,200,{url:`/personal/uploads/${name}`});
       } catch(error) { reply(res,400,{error:error.message}); } });
@@ -81,10 +86,10 @@ http.createServer((req,res) => {
       if (!name || name.length > 150) return reply(res,400,{error:'文件名无效或过长'});
       let size = 0, chunks = [], tooLarge = false;
       req.on('data',chunk => { size += chunk.length; if (size > 10 * 1024 * 1024) { tooLarge = true; chunks = []; } else if (!tooLarge) chunks.push(chunk); });
-      req.on('end',() => { try { if (tooLarge || !size) return reply(res,400,{error:'文件不能为空且不能超过 10 MB'}); const id = crypto.randomUUID(), dir = path.join(root,'personal','project-files'); fs.mkdirSync(dir,{recursive:true}); fs.writeFileSync(path.join(dir,id),Buffer.concat(chunks),{flag:'wx'}); reply(res,200,{url:`/personal/project-files/${id}`,name}); } catch { reply(res,500,{error:'文件上传失败'}); } }); return;
+      req.on('end',() => { try { if (tooLarge || !size) return reply(res,400,{error:'文件不能为空且不能超过 10 MB'}); const id = crypto.randomUUID(), dir = path.join(dataRoot,'personal','project-files'); fs.mkdirSync(dir,{recursive:true}); fs.writeFileSync(path.join(dir,id),Buffer.concat(chunks),{flag:'wx'}); reply(res,200,{url:`/personal/project-files/${id}`,name}); } catch { reply(res,500,{error:'文件上传失败'}); } }); return;
     }
     if (req.method === 'GET' && /^\/(?:personal\/project-files|private\/files|public\/files)\/[a-f0-9-]{36}$/.test(pathname)) {
-      const file = path.join(root,pathname.slice(1)); if (!fs.existsSync(file)) return reply(res,404,'Not found','text/plain; charset=utf-8');
+      const file = path.join(dataRoot,pathname.slice(1)); if (!fs.existsSync(file)) return reply(res,404,'Not found','text/plain; charset=utf-8');
       res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':'attachment','X-Content-Type-Options':'nosniff'}); return fs.createReadStream(file).pipe(res);
     }
     if (req.method === 'POST' && pathname === '/api/save') {
@@ -130,14 +135,20 @@ http.createServer((req,res) => {
         } else if (payload.kind === 'post') {
           if (!Array.isArray(data.posts)) data.posts = initial.posts;
           const slug = text(payload.slug,80); if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error('文章标识只能包含小写字母、数字和连字符');
-          const title = text(payload.title,150), content = text(payload.body,200000); if (!title || (!content && payload.backgroundImagePending !== true)) throw new Error('请填写标题和文章内容');
+          const title = text(payload.title,150);
+          if (typeof payload.body !== 'string' || payload.body.length > 200000) throw new Error('输入内容无效或过长');
+          const content = payload.body; if (!title || (!content.trim() && payload.backgroundImagePending !== true)) throw new Error('请填写标题和文章内容');
           const index = data.posts.findIndex(p => p.slug === slug), old = data.posts[index];
+          const contentFormat = payload.contentFormat === undefined ? old?.contentFormat : payload.contentFormat;
+          if (contentFormat !== undefined && !['legacy','markdown-v2'].includes(contentFormat)) throw new Error('文章格式无效');
           const cover = imagePath(payload.cover || '');
           const section = payload.section === undefined ? (old?.section === 'talk' ? 'talk' : 'posts') : payload.section;
           if (!['posts','talk'].includes(section)) throw new Error('文章栏目无效');
           const isPrivate = privateValue(old);
           const next = {...scheduleValue(old),private:isPrivate,slug,title,date:old?.date || nowMinute(),category:text(payload.category,40) || '随笔',tags:list(payload.tags),excerpt:text(payload.excerpt,300),reading:old?.reading || '阅读文章',body:content,cover,section};
-          const comparable = old && {...(old.scheduledAt ? {scheduledAt:old.scheduledAt,scheduledId:old.scheduledId} : {}),private:!!old.private,slug:old.slug,title:old.title,date:old.date,category:old.category,tags:old.tags || [],excerpt:old.excerpt,reading:old.reading || '阅读文章',body:postBody(old).trim(),cover:old.cover || '',section:old.section === 'talk' ? 'talk' : 'posts'};
+          const comparable = old && {...(old.scheduledAt ? {scheduledAt:old.scheduledAt,scheduledId:old.scheduledId} : {}),private:!!old.private,slug:old.slug,title:old.title,date:old.date,category:old.category,tags:old.tags || [],excerpt:old.excerpt,reading:old.reading || '阅读文章',body:postBody(old),cover:old.cover || '',section:old.section === 'talk' ? 'talk' : 'posts'};
+          if (contentFormat) next.contentFormat = contentFormat;
+          if (comparable && old.contentFormat) comparable.contentFormat = old.contentFormat;
           if (isPrivate) setHistoryPrivacy('post',slug,true); else if (old?.private) setHistoryPrivacy('post',slug,false);
           if (JSON.stringify(next) !== JSON.stringify(comparable)) { if (index < 0) data.posts.unshift(next); else data.posts[index] = next; if (!isPrivate && !next.scheduledAt && payload.skipContribution !== true) { data.activity[today()] = (data.activity[today()] || 0) + 1; recordUpdate(data,{type:'post',action:index < 0 || old?.scheduledAt ? 'create' : 'update',slug,title,section}); } }
         } else if (payload.kind === 'moment') {
@@ -216,11 +227,16 @@ http.createServer((req,res) => {
     if (req.method !== 'GET') return reply(res,405,'Method not allowed','text/plain; charset=utf-8');
     let file = files[pathname]; if (!file && /^\/posts\/[a-zA-Z0-9_-]+\.md$/.test(pathname)) file = pathname.slice(1);
     if (!file && /^\/assets\/emoji\/[a-f0-9-]+\.svg$/.test(pathname)) file = pathname.slice(1);
+    if (!file && /^\/(?:content-parser|content-renderer|content-sandbox|content-editor)\.js$/.test(pathname)) file = pathname.slice(1);
+    if (!file && pathname === '/content.css') file = 'content.css';
+    if (!file && !pathname.includes('..') && /^\/assets\/content\/(?:[a-zA-Z0-9_.-]+\.(?:js|css|json|txt)|(?:chunks|fonts)\/[a-zA-Z0-9_.-]+\.(?:js|woff2?|ttf))$/.test(pathname)) file = pathname.slice(1);
     if (!file && /^\/personal\/wallpapers\/wallpaper-[0-9]{2}\.png$/.test(pathname)) file = pathname.slice(1);
     if (!file && /^\/personal\/uploads\/[a-f0-9-]{36}\.(png|jpg|webp|gif)$/.test(pathname)) file = pathname.slice(1);
     if (!file) return reply(res,404,'Not found','text/plain; charset=utf-8');
     const ext = path.extname(file); const types = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.md':'text/plain; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.svg':'image/svg+xml; charset=utf-8'};
-    if (!fs.existsSync(path.join(root,file))) return reply(res,404,'Not found','text/plain; charset=utf-8');
-    reply(res,200,['.png','.jpg','.gif','.webp'].includes(ext) ? fs.readFileSync(path.join(root,file)) : fs.readFileSync(path.join(root,file),'utf8'),types[ext] || 'text/plain; charset=utf-8');
+    Object.assign(types,{'.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.json':'application/json; charset=utf-8'});
+    const fileRoot = file === 'blog-data.js' || file.startsWith('personal/uploads/') ? dataRoot : root;
+    if (!fs.existsSync(path.join(fileRoot,file))) return reply(res,404,'Not found','text/plain; charset=utf-8');
+    reply(res,200,fs.readFileSync(path.join(fileRoot,file)),types[ext] || 'text/plain; charset=utf-8');
   } catch(error) { reply(res,500,{error:error.message}); }
 }).listen(port,'127.0.0.1',() => console.log(`博客编辑器：${origin}/editor\n博客预览：${origin}/`));

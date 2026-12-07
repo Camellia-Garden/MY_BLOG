@@ -5,3 +5,7 @@ blog-data.js.tmp
 # 用户自己的角色和图片素材不上传。
 /personal/
 /看板娘.png
+
+# Content build dependencies and isolated local acceptance data.
+/node_modules/
+/.content-lab/

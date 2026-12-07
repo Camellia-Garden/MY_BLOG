@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(here, '..');
 const target = path.join(here, 'public');
-const files = ['index.html','app.js','emoji.js','emoji-picker.js','config.js','style.css','home.css','editor.html','editor.js','editor.css','posts/hello-world.md','assets/wallpaper.png','assets/wallpaper-night.png','assets/uptime-mascot.png'];
+const files = ['index.html','content.css','content-parser.js','content-sandbox.js','content-renderer.js','content-editor.js','app.js','emoji.js','emoji-picker.js','config.js','style.css','home.css','editor.html','editor.js','editor.css','posts/hello-world.md','assets/wallpaper.png','assets/wallpaper-night.png','assets/uptime-mascot.png'];
+const contentManifest = JSON.parse(await readFile(path.join(source,'assets/content/manifest.json'),'utf8'));
+for (const entry of contentManifest.files) { if (entry.path.includes('..') || !/^(?:[a-zA-Z0-9_.-]+\.(?:js|css|txt)|(?:chunks|fonts)\/[a-zA-Z0-9_.-]+\.(?:js|woff2?|ttf))$/.test(entry.path)) throw new Error('Invalid content asset manifest'); files.push('assets/content/' + entry.path); }
 for (const file of await readdir(path.join(source,'assets','emoji'))) if (/^[a-f0-9-]+\.svg$/.test(file)) files.push('assets/emoji/' + file);
 await mkdir(target, {recursive:true});
 for (const file of files) {

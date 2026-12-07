@@ -252,31 +252,6 @@
       app.querySelector('.updates-heading').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',block:'start'});
     });
   }
-  function markdown(source) {
-    const headings = [];
-    const inline = value => {
-      const tokens = [];
-      let text = esc(value).replace(/`([^`]+)`/g, (_, code) => { tokens.push(`<code>${code}</code>`); return `\u0000${tokens.length - 1}\u0000`; });
-      text = text.replace(/!\[([^\]]*)\]\((\/personal\/uploads\/[a-f0-9-]{36}\.(?:png|jpg|webp|gif))\)/g, (_, alt, url) => { tokens.push(`<img src="${imageUrl(url)}" alt="${alt}" loading="lazy">`); return `\u0000${tokens.length - 1}\u0000`; });
-      text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\*([^*]+)\*/g,'<em>$1</em>').replace(/~~(.+?)~~/g,'<del>$1</del>');
-      return text.replace(/\u0000(\d+)\u0000/g, (_, index) => tokens[Number(index)]);
-    };
-    const lines = source.replace(/\r\n?/g,'\n').split('\n'); let html = '', list = '', code = null;
-    const closeList = () => { if (list) { html += `</${list}>`; list = ''; } };
-    lines.forEach(line => {
-      if (/^\s*```/.test(line)) { closeList(); if (code === null) code = []; else { html += `<pre><code>${esc(code.join('\n'))}</code></pre>`; code = null; } return; }
-      if (code !== null) { code.push(line); return; }
-      const item = line.match(/^\s*(?:([-*+])\s+|(\d+)\.\s+)(.*)$/);
-      if (item) { const type = item[1] ? 'ul' : 'ol'; if (list !== type) { closeList(); list = type; html += `<${type}>`; } html += `<li>${inline(item[3])}</li>`; return; }
-      closeList(); const h = line.match(/^(#{1,3})\s+(.+)$/);
-      if (h) { const level = h[1].length, id = `section-${headings.length + 1}`; headings.push({id, title:h[2], level}); html += `<h${level} id="${id}">${inline(h[2])}</h${level}>`; }
-      else if (/^>\s?/.test(line)) html += `<blockquote>${inline(line.replace(/^>\s?/,''))}</blockquote>`;
-      else if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) html += '<hr>';
-      else if (line.trim()) html += `<p>${inline(line)}</p>`;
-    });
-    closeList(); if (code !== null) html += `<pre><code>${esc(code.join('\n'))}</code></pre>`;
-    return {html, headings};
-  }
   async function postPage(slug) {
     const post = config.posts.find(p => p.slug === slug);
     if (!post) { app.innerHTML = `<section class="inner-page glass message"><h1>文章没有找到</h1><a href="#posts">← 返回文章列表</a></section>`; return; }
@@ -289,7 +264,9 @@
     try {
       let content = post.body; if (typeof content !== 'string') { const res = await fetch(post.file); if (!res.ok) throw new Error('无法读取文章'); content = await res.text(); }
       if (location.hash !== `#post/${encodeURIComponent(slug)}`) return;
-      const rendered = markdown(content); app.querySelector('.article-body').innerHTML = rendered.html;
+      const body = app.querySelector('.article-body');
+      const rendered = await window.BlogContent.render(body, content, {legacy:post.contentFormat !== 'markdown-v2'});
+      if (!body.isConnected || location.hash !== `#post/${encodeURIComponent(slug)}`) return;
       const entries = rendered.headings;
       if (entries.length) {
         const links = entries.map(h => `<button type="button" class="toc-level-${h.level}" data-id="${h.id}">${esc(h.title)}</button>`).join('');
@@ -301,7 +278,7 @@
       app.querySelector('.article-neighbors').innerHTML = neighbors.map((p,i) => p ? `<a href="#post/${encodeURIComponent(p.slug)}"><small>${i ? '下一篇 →' : '← 上一篇'}</small><strong>${esc(p.title)}</strong></a>` : '<span></span>').join('');
     } catch { const body = app.querySelector('.article-body'); if (body && location.hash === `#post/${encodeURIComponent(slug)}`) body.textContent = '文章加载失败。请通过本地服务器打开网站，并检查文章文件是否存在。'; }
   }
-  function render(preserveScroll = false) { const route = location.hash.slice(1) || 'home'; const foundPost = route.startsWith('post/') ? config.posts.find(p => encodeURIComponent(p.slug) === route.slice(5)) : null; const section = route.startsWith('post/') ? postSection(foundPost) : route.startsWith('album/') ? 'albums' : route.startsWith('project/') ? 'projects' : route; document.body.classList.toggle('home-active',route === 'home'); document.querySelectorAll('[data-nav]').forEach(a => { const active = a.dataset.nav === section; a.classList.toggle('active', active); if (active) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); }); if (route === 'home') home(); else if (route === 'posts' || route === 'talk') postsPage(route); else if (route === 'moments') momentsPage(); else if (route === 'albums') albumsPage(); else if (/^album\/\d+$/.test(route)) albumPage(Number(route.slice(6))); else if (route === 'projects') projectsPage(); else if (route.startsWith('project/')) { try { projectPage(decodeURIComponent(route.slice(8))); } catch { projectsPage(); } } else if (route === 'about') about(); else if (route.startsWith('post/')) { try { postPage(decodeURIComponent(route.slice(5))); } catch { postsPage(); } } else home(); if (!app.querySelector('.chosen-home')) addPageQuote(route); addEditButton(section, route); if (!preserveScroll) window.scrollTo(0,0); }
+  function render(preserveScroll = false) { app.querySelectorAll('.article-body').forEach(body => window.BlogContent.dispose(body)); const route = location.hash.slice(1) || 'home'; const foundPost = route.startsWith('post/') ? config.posts.find(p => encodeURIComponent(p.slug) === route.slice(5)) : null; const section = route.startsWith('post/') ? postSection(foundPost) : route.startsWith('album/') ? 'albums' : route.startsWith('project/') ? 'projects' : route; document.body.classList.toggle('home-active',route === 'home'); document.querySelectorAll('[data-nav]').forEach(a => { const active = a.dataset.nav === section; a.classList.toggle('active', active); if (active) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); }); if (route === 'home') home(); else if (route === 'posts' || route === 'talk') postsPage(route); else if (route === 'moments') momentsPage(); else if (route === 'albums') albumsPage(); else if (/^album\/\d+$/.test(route)) albumPage(Number(route.slice(6))); else if (route === 'projects') projectsPage(); else if (route.startsWith('project/')) { try { projectPage(decodeURIComponent(route.slice(8))); } catch { projectsPage(); } } else if (route === 'about') about(); else if (route.startsWith('post/')) { try { postPage(decodeURIComponent(route.slice(5))); } catch { postsPage(); } } else home(); if (!app.querySelector('.chosen-home')) addPageQuote(route); addEditButton(section, route); if (!preserveScroll) window.scrollTo(0,0); }
   let activeEditor = null;
   window.addEventListener('beforeunload', event => {
     if (activeEditor && activeEditor.hasPending()) { event.preventDefault(); event.returnValue = ''; }

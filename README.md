@@ -1,6 +1,6 @@
 # Camellia's Blog
 
-一个本地调试中的个人博客：包含首页、文章、随笔、闲谈、项目、照片墙、关于页和博客贡献图。头像、签名、页面文案与内容可在浏览器中编辑。
+一个支持本地编辑与 Cloudflare 在线管理的个人博客：包含首页、文章、随笔、闲谈、项目、照片墙、关于页和博客贡献图。头像、签名、页面文案与内容可在浏览器中编辑。
 
 首页采用最终确定的布局：全屏封面、个人介绍与角色展示、近期文章，以及下方的陪伴时光。封面文字、署名和壁纸可在首页“编辑此页”中修改；壁纸最多 3 MB，留空使用示例壁纸。鼠标在封面向下滚动时会进入首页内容，之后保持普通滚动。
 
@@ -24,7 +24,9 @@
 
 ## 框架开发
 
-`app.js` 和 `style.css` 管理前台页面；`editor.html`、`editor.js`、`editor.css` 和 `editor-server.cjs` 负责本地编辑。文章支持基础 Markdown（标题、段落、引用、列表、代码和链接等）。框架变更可以提交至 GitHub，提交前使用 `git status` 确认不包含个人数据。
+`app.js` 和 `style.css` 管理前台页面；`editor.html`、`editor.js`、`editor.css` 和 `editor-server.cjs` 负责本地编辑。文章现支持 Markdown、带复制与行号的高亮代码、LaTeX 数学、Mermaid、静态 SVG 和隔离交互 HTML；旧文章保留兼容模式。完整规则、安全限制、文件清单、开发验证与发布记录见 [内容编辑教程和改动报告](docs/CONTENT_GUIDE.md)。框架变更提交前使用 `git status` 确认不包含个人数据。
+
+执行 `npm run demo:content` 可在 `http://127.0.0.1:4175/#post/content-showcase` 体验独立综合测试文章，编辑入口为 `http://127.0.0.1:4175/editor?panel=posts&slug=content-showcase`。演示数据保存在被忽略的 `.content-lab/demo/`，不会改动真实文章。常规运行使用已构建资源；开发重建需在根目录 `npm ci` 后执行 `npm run build:content`，云端仍使用 `npm run stage --prefix cloud`。
 
 ## 文章与动态图片
 

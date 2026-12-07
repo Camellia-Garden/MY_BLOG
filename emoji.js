@@ -16,7 +16,7 @@
     else { const walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT); while (walker.nextNode()) nodes.push(walker.currentNode); }
     for (const node of nodes) {
       const parent = node.parentElement;
-      if (!parent || parent.closest('script,style,textarea,input,pre,code,[contenteditable="true"]')) continue;
+      if (!parent || parent.closest('script,style,textarea,input,pre,code,.katex,.math-inline,.math-display,.diagram-block,.interactive-block,[contenteditable="true"]')) continue;
       const chars = Array.from(node.nodeValue), fragment = document.createDocumentFragment(); let buffer = '', changed = false;
       const flush = () => { if (buffer) { fragment.append(document.createTextNode(buffer)); buffer = ''; } };
       for (let i=0; i<chars.length; i++) {

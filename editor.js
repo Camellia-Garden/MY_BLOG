@@ -34,7 +34,7 @@
   }
   function loadMoment() { const m = data.moments[Number(moments.elements.selection.value)]; moments.elements.text.value = m?.text || ''; moments.elements.mood.value = m?.mood || ''; moments.elements.tags.value = (m?.tags || []).join(', '); moments.elements.private.checked = !!m?.private; showSchedule(moments,m); momentImages = [...(m?.images || [])]; byId('delete-moment').hidden = !m; imagePreviews(); }
   let loadedPostSelection = '', postEditRevision = 0, postSavedRevision = null;
-  function loadPost() { const p = data.posts.find(item => item.slug === posts.elements.selection.value); loadedPostSelection = posts.elements.selection.value; for (const key of ['slug','title','category','excerpt','body']) posts.elements[key].value = p?.[key] || ''; observedPostBody = posts.elements.body.value; posts.elements.tags.value = (p?.tags || []).join(', '); posts.elements.section.value = p ? (p.section === 'talk' ? 'talk' : 'posts') : (params.get('section') === 'talk' ? 'talk' : 'posts'); posts.elements.slug.readOnly = !!p; posts.elements.private.checked = !!p?.private; showSchedule(posts,p); postCover = p?.cover || ''; byId('delete-post').hidden = !p; imagePreviews(); }
+  function loadPost() { const p = data.posts.find(item => item.slug === posts.elements.selection.value); loadedPostSelection = posts.elements.selection.value; for (const key of ['slug','title','category','excerpt','body']) posts.elements[key].value = p?.[key] || ''; observedPostBody = posts.elements.body.value; posts.elements.contentFormat.value = p ? (p.contentFormat || 'legacy') : 'markdown-v2'; posts.elements.body.dispatchEvent(new Event('blog-content-loaded')); posts.elements.tags.value = (p?.tags || []).join(', '); posts.elements.section.value = p ? (p.section === 'talk' ? 'talk' : 'posts') : (params.get('section') === 'talk' ? 'talk' : 'posts'); posts.elements.slug.readOnly = !!p; posts.elements.private.checked = !!p?.private; showSchedule(posts,p); postCover = p?.cover || ''; byId('delete-post').hidden = !p; imagePreviews(); }
   let loadedAlbumSelection = '-1', loadedAlbumSnapshot = null;
   function loadAlbum() { loadedAlbumSelection = albums.elements.selection.value; const a = data.albums[Number(albums.elements.selection.value)]; loadedAlbumSnapshot = a ? JSON.parse(JSON.stringify(a)) : null; albums.elements.title.value = a?.title || ''; albums.elements.description.value = a?.description || ''; albums.elements.private.checked = !!a?.private; showSchedule(albums,a); albumImages = [...(a?.images || [])]; byId('delete-album').hidden = !a; imagePreviews(); }
   function imagePreviews() {
@@ -80,7 +80,7 @@
   function postSnapshot(post) {
     if (!post) return '';
     const clean = value => String(value ?? '').trim();
-    return JSON.stringify({slug:post.slug,title:clean(post.title),category:clean(post.category)||'随笔',tags:(post.tags||[]).map(clean).filter(Boolean),excerpt:clean(post.excerpt),body:clean(post.body),cover:post.cover||'',section:post.section==='talk'?'talk':'posts',private:!!post.private,scheduledAt:post.scheduledAt||''});
+    return JSON.stringify({slug:post.slug,title:clean(post.title),category:clean(post.category)||'随笔',tags:(post.tags||[]).map(clean).filter(Boolean),excerpt:clean(post.excerpt),body:String(post.body ?? ''),contentFormat:post.contentFormat || 'legacy',cover:post.cover||'',section:post.section==='talk'?'talk':'posts',private:!!post.private,scheduledAt:post.scheduledAt||''});
   }
   function postBackgroundText() {
     const failed = postImageJobs.filter(job => job.status === 'failed').length;
@@ -132,7 +132,7 @@
             if (job.kind === 'cover') { postCover = job.url; imagePreviews(); }
             else {
               const body = posts.elements.body, at = Math.max(0,Math.min(job.anchor,body.value.length));
-              body.setRangeText(`\n![文章图片](${job.url})\n`,at,at,'end'); reconcilePostImageAnchors();
+              body.setRangeText(`\n![文章图片](${job.url})\n`,at,at,'end'); reconcilePostImageAnchors(); body.dispatchEvent(new Event('blog-content-loaded'));
             }
           } catch(error) { job.error = error.message || '上传失败'; setPostJobStatus(job,job.attach?'failed':'discarded',job.error); }
           postImageState('uploading',postBackgroundText());
@@ -186,7 +186,7 @@
     const endAt = field.value.indexOf('\n', position), end = endAt < 0 ? field.value.length : endAt;
     const line = field.value.slice(start, end).replace(/^#{1,3}\s+/, '');
     const level = Number(button.dataset.postFormat), prefix = level ? '#'.repeat(level) + ' ' : '';
-    field.setRangeText(prefix + line, start, end, 'end'); field.focus();
+    field.setRangeText(prefix + line, start, end, 'end'); field.dispatchEvent(new Event('input',{bubbles:true})); field.focus();
   });
   byId('post-cover-file').addEventListener('change', e => { const input=e.target, files=Array.from(input.files); input.value=''; if (files.length > 1) { message('封面一次只能选择一张图片。',true); return; } addPostImageFiles(files,'cover'); });
   byId('remove-post-cover').addEventListener('click', () => {
@@ -320,6 +320,7 @@
     let scheduledAt; try { scheduledAt = readSchedule(posts); } catch(error) { message(error.message,true); return; }
     const rawBody = posts.elements.body.value, trackedJobs = postJobsForSave();
     const payload = {kind:'post'}; for (const key of ['slug','title','category','excerpt','section']) payload[key] = posts.elements[key].value;
+    if (posts.elements.contentFormat && (posts.elements.contentFormat.value !== 'legacy' || data.posts.find(post => post.slug === payload.slug)?.contentFormat)) payload.contentFormat = posts.elements.contentFormat.value;
     payload.body = stripPostUploadMarkers(rawBody); payload.tags = tags(posts.elements.tags.value); payload.cover = postCover; payload.private = posts.elements.private.checked; payload.scheduledAt = scheduledAt;
     if (!payload.body.trim() && trackedJobs.length) payload.backgroundImagePending = true;
     const draftBody = [...trackedJobs].filter(job=>job.kind==='body'&&job.attach).sort((a,b)=>b.anchor-a.anchor).reduce((body,job)=>{job.marker=postUploadMarker(job.id);return body.slice(0,job.anchor)+`\n${job.marker}\n`+body.slice(job.anchor);},rawBody);
