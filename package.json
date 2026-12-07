@@ -6,6 +6,7 @@
     "test:content": "node --test tests/*.test.mjs",
     "test:browser": "node tests/content-browser.mjs",
     "test:navigation": "node tests/article-navigation-browser.mjs",
+    "test:cover-upload": "node tests/cover-upload-browser.mjs",
     "demo:content": "node scripts/content-demo.mjs"
   },
   "devDependencies": {

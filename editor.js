@@ -40,8 +40,9 @@
   function imagePreviews() {
     for (const [id, paths] of [['post-cover-preview', postCover ? [postCover] : []], ['moment-image-preview', momentImages], ['album-image-preview', albumImages]]) {
       const root = byId(id); root.replaceChildren();
-      paths.forEach((path,index) => { const item = document.createElement('div'); item.className = 'image-preview'; const img = document.createElement('img'); img.src = path; img.alt = id === 'album-image-preview' ? `查看并旋转照片 ${index + 1}` : '图片预览'; if (id === 'album-image-preview') { img.tabIndex = 0; img.setAttribute('role','button'); img.addEventListener('click', () => openAlbumPhoto(index)); img.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAlbumPhoto(index); } }); } const button = document.createElement('button'); button.type = 'button'; button.textContent = '移除'; button.setAttribute('aria-label', `移除图片 ${index + 1}`); button.addEventListener('click', () => { if (id === 'post-cover-preview') postCover = ''; else if (id === 'moment-image-preview') momentImages.splice(index,1); else albumImages.splice(index,1); imagePreviews(); }); item.append(img,button); root.append(item); });
+      paths.forEach((path,index) => { const item = document.createElement('div'); item.className = 'image-preview'; const img = document.createElement('img'); img.src = path; img.alt = id === 'album-image-preview' ? `查看并旋转照片 ${index + 1}` : '图片预览'; if (id === 'album-image-preview') { img.tabIndex = 0; img.setAttribute('role','button'); img.addEventListener('click', () => openAlbumPhoto(index)); img.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAlbumPhoto(index); } }); } const button = document.createElement('button'); button.type = 'button'; button.textContent = '移除'; button.setAttribute('aria-label', `移除图片 ${index + 1}`); button.addEventListener('click', () => { if (id === 'post-cover-preview') { byId('remove-post-cover').click(); return; } else if (id === 'moment-image-preview') momentImages.splice(index,1); else albumImages.splice(index,1); imagePreviews(); }); item.append(img,button); root.append(item); });
     }
+    updatePostCoverStatus();
   }
   async function upload(file) {
     if (!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type) || file.size > 10 * 1024 * 1024) throw new Error('请选择不超过 10 MB 的 PNG、JPG、WebP 或 GIF 图片');
@@ -52,6 +53,14 @@
   const stripPostUploadMarkers = body => body.replace(/<!-- blog-image-upload:[a-f0-9-]+ -->/g,'');
   let postImageJobs = [], postImageUploadPromise = null, postImageSaving = false, postSavedImageDraft = null;
   let observedPostBody = posts.elements.body.value;
+  function updatePostCoverStatus() {
+    // FileList is cleared after selection; the cover and upload job own this status.
+    const job = postImageJobs.find(job => job.kind === 'cover' && job.attach && ['pending','uploading','failed'].includes(job.status));
+    let text = postCover ? '已设置封面，可重新选择图片' : '尚未设置封面';
+    if (job?.status === 'failed') text = `封面上传失败：${job.file.name}${postCover ? '；当前封面已保留' : ''}。请重试或放弃。`;
+    else if (job) text = `正在上传封面：${job.file.name}${postCover ? '（当前封面暂时保留）' : ''}`;
+    byId('post-cover-status').textContent = text;
+  }
   function reconcilePostImageAnchors() {
     const next = posts.elements.body.value, previous = observedPostBody;
     if (next === previous) return;
@@ -73,6 +82,7 @@
   function setPostJobStatus(job,status,detail='') {
     job.status = status;
     if (job.row) job.row.textContent = `${job.file.name}：${detail || ({pending:'等待上传',uploading:'上传中…',done:'已上传',failed:'上传失败',discarded:'已放弃'}[status] || status)}`;
+    if (job.kind === 'cover') updatePostCoverStatus();
   }
   function postJobsForSave() {
     return postImageJobs.filter(job => job.attach && ['uploading','failed'].includes(job.status) && (job.kind === 'cover' || Number.isInteger(job.anchor)));

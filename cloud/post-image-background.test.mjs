@@ -12,7 +12,7 @@ function harness() {
   const submitEnd = source.indexOf("  moments.addEventListener('submit'",submitStart);
   assert.ok(start >= 0 && end > start && inputStart > end && submitStart > inputStart && submitEnd > submitStart);
   function node() { return {hidden:false,disabled:false,textContent:'',children:[],listeners:{},addEventListener(name,fn){this.listeners[name]=fn},dispatchEvent(event){this.listeners[event.type]?.(event)},replaceChildren(){this.children=[]},append(child){this.children.push(child)},setRangeText(text,start,end){this.value=this.value.slice(0,start)+text+this.value.slice(end);this.selectionStart=start+text.length}}; }
-  const ids = Object.fromEntries(['post-image-retry','post-image-discard','post-upload-progress'].map(id=>[id,node()]));
+  const ids = Object.fromEntries(['post-image-retry','post-image-discard','post-upload-progress','post-cover-status'].map(id=>[id,node()]));
   const submitButton = {disabled:false};
   const posts = {elements:{selection:{value:'example'},slug:{value:'example'},title:{value:'测试文章'},category:{value:'随笔'},excerpt:{value:''},section:{value:'posts'},body:Object.assign(node(),{value:'正文',selectionStart:2}),tags:{value:'测试'},private:{checked:false}},listeners:{},addEventListener(name,fn){this.listeners[name]=fn},querySelector(){return submitButton}};
   let id=0;
