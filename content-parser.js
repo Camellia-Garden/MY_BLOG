@@ -88,6 +88,7 @@
       const local=/^\/(?:personal\/uploads|private\/images|public\/images)\/[a-f0-9-]{36}\.(?:png|jpg|webp|gif)$/.test(src);
       const asset=/^\/?assets\/[a-zA-Z0-9_./-]+\.(?:png|jpg|jpeg|webp|gif)$/.test(src)&&!src.includes('..');
       let remote=false;try{const url=new URL(src);remote=url.protocol==='https:'&&!url.username&&!url.password;}catch{}
+      if(local&&typeof window!=='undefined'&&window.BlogMedia)return window.BlogMedia.image(src,token.content);
       return local||asset||remote?`<img src="${escape(src)}" alt="${escape(token.content)}" loading="lazy" referrerpolicy="no-referrer">`:escape(token.content||'[图片地址不受支持]');
     };
     const tokens=md.parse(source,env);

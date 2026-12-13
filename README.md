@@ -24,6 +24,8 @@
 
 ## 框架开发
 
+图片支持按视口选取展示版本、接近屏幕时加载及缓存校验；文章正文按篇读取，目录优先显示，长列表每批展示 12 条。原图和 GIF 保留。实现、完整验证与发布记录见 [按需浏览和性能报告](docs/PERFORMANCE_REPORT.md)。修改示例图片后运行 `npm run build:media`，再进行 cloud staging。
+
 `app.js` 和 `style.css` 管理前台页面；`editor.html`、`editor.js`、`editor.css` 和 `editor-server.cjs` 负责本地编辑。文章现支持 Markdown、带复制与行号的高亮代码、LaTeX 数学、Mermaid、静态 SVG 和隔离交互 HTML；旧文章保留兼容模式。完整规则、安全限制、文件清单、开发验证与发布记录见 [内容编辑教程和改动报告](docs/CONTENT_GUIDE.md)。框架变更提交前使用 `git status` 确认不包含个人数据。
 
 执行 `npm run demo:content` 可在 `http://127.0.0.1:4175/#post/content-showcase` 体验独立综合测试文章，编辑入口为 `http://127.0.0.1:4175/editor?panel=posts&slug=content-showcase`。演示数据保存在被忽略的 `.content-lab/demo/`，不会改动真实文章。常规运行使用已构建资源；开发重建需在根目录 `npm ci` 后执行 `npm run build:content`，云端仍使用 `npm run stage --prefix cloud`。

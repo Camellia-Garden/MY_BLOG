@@ -7,7 +7,9 @@
     "test:browser": "node tests/content-browser.mjs",
     "test:navigation": "node tests/article-navigation-browser.mjs",
     "test:cover-upload": "node tests/cover-upload-browser.mjs",
-    "demo:content": "node scripts/content-demo.mjs"
+    "demo:content": "node scripts/content-demo.mjs",
+    "build:media": "node scripts/build-media.mjs",
+    "test:performance": "node tests/performance-browser.mjs"
   },
   "devDependencies": {
     "acorn": "8.19.0",
@@ -18,6 +20,7 @@
     "markdown-it": "15.0.3",
     "mermaid": "12.4.1",
     "parse5": "8.1.1",
-    "playwright": "1.65.2"
+    "playwright": "1.65.2",
+    "sharp": "0.35.6"
   }
 }

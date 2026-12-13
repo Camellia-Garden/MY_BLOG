@@ -9,3 +9,4 @@ blog-data.js.tmp
 # Content build dependencies and isolated local acceptance data.
 /node_modules/
 /.content-lab/
+/.media-cache/

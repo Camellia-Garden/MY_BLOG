@@ -1,4 +1,6 @@
 const {materializeDue} = require('./schedule-core.cjs');
+const {summary,imageWidth,variantKey,WIDTHS,animated}=require('./media-policy.cjs');
+const {localVariant}=require('./image-processing.cjs');
 // 仅在本机运行的博客编辑器；无需第三方依赖。
 const http = require('node:http');
 const fs = require('node:fs');
@@ -55,13 +57,40 @@ function postBody(post) {
 }
 function reply(res, status, body, type = 'application/json; charset=utf-8') { res.writeHead(status, {'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); }
 const files = {'/':'index.html','/index.html':'index.html','/style.css':'style.css','/home.css':'home.css','/app.js':'app.js','/emoji.js':'emoji.js','/emoji-picker.js':'emoji-picker.js','/config.js':'config.js','/blog-data.js':'blog-data.js','/editor':'editor.html','/editor.html':'editor.html','/editor.js':'editor.js','/editor.css':'editor.css','/assets/wallpaper.png':'assets/wallpaper.png','/assets/wallpaper-night.png':'assets/wallpaper-night.png','/assets/uptime-mascot.png':'assets/uptime-mascot.png','/personal/character.png':'personal/character.png','/personal/character-mask.png':'personal/character-mask.png'};
-http.createServer((req,res) => {
+http.createServer(async (req,res) => {
   try {
-    const pathname = new URL(req.url,origin).pathname;
+    const requestUrl=new URL(req.url,origin),pathname=requestUrl.pathname;
+    if(req.method==='GET'&&pathname==='/blog-data.js'&&requestUrl.searchParams.get('view')==='summary')return reply(res,200,`window.BLOG_DATA = ${JSON.stringify(summary(fullData()))};`,'application/javascript; charset=utf-8');
+    if(req.method==='GET'&&/^\/api\/(post|album|project)\//.test(pathname)){
+      const [,kind,key]=/^\/api\/(post|album|project)\/(.*)$/.exec(pathname),data=fullData();
+      const item=kind==='post'?data.posts.find(p=>p.slug===decodeURIComponent(key)):/^\d+$/.test(key)?data[kind==='album'?'albums':'projects'][Number(key)]:null;
+      if(!item)return reply(res,404,'Not found','text/plain');
+      const body=kind==='post'?postBody(item):JSON.stringify(item),tag='"'+crypto.createHash('sha256').update(body).digest('hex')+'"';
+      res.writeHead(req.headers['if-none-match']===tag?304:200,{'Content-Type':kind==='post'?'text/plain; charset=utf-8':'application/json; charset=utf-8','Cache-Control':'private, no-cache','ETag':tag});return res.end(req.headers['if-none-match']===tag?undefined:body);
+    }
     if (req.method === 'GET' && pathname === '/api/time') return reply(res,200,{now:Date.now()});
     if (req.method === 'GET' && pathname === '/api/capabilities') return reply(res,200,{momentMood:true});
     if (req.method === 'GET' && pathname === '/api/data') { const data = fullData(); data.posts = data.posts.map(p => ({...p,body:postBody(p)})); return reply(res,200,data); }
     if (req.method === 'POST' && pathname === '/api/image') {
+      if(String(req.headers['content-type']).startsWith('multipart/form-data')){
+        if(req.headers.origin!==origin||req.headers['x-blog-editor']!=='1')return reply(res,403,{error:'请求来源无效'});
+        let size=0,chunks=[],tooLarge=false;
+        req.on('data',chunk=>{size+=chunk.length;if(size>13*1024*1024){tooLarge=true;chunks=[];}else if(!tooLarge)chunks.push(chunk);});
+        req.on('end',async()=>{try{
+          if(tooLarge)return reply(res,413,{error:'图片上传数据过大'});
+          const form=await new Response(Buffer.concat(chunks),{headers:{'Content-Type':req.headers['content-type']}}).formData(),file=form.get('original');
+          const types={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif'};
+          if(!(file instanceof Blob)||!types[file.type]||!file.size||file.size>10*1024*1024)throw Error('请选择不超过 10 MB 的图片');
+          const bytes=Buffer.from(await file.arrayBuffer());
+          const good= file.type==='image/png'?bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a':file.type==='image/jpeg'?bytes[0]===255&&bytes[1]===216&&bytes[2]===255:file.type==='image/gif'?/^GIF8[79]a$/.test(bytes.subarray(0,6).toString()):bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP';
+          if(!good)throw Error('图片文件内容与格式不符');
+          const variants=[];
+          for(const [key,part] of form){if(key==='original')continue;if(!WIDTHS.includes(Number(key))||!(part instanceof Blob)||part.type!=='image/webp'||part.size>1024*1024||animated(bytes,file.type))throw Error('展示图片无效');const data=Buffer.from(await part.arrayBuffer());if(data.subarray(0,4).toString()!=='RIFF'||data.subarray(8,12).toString()!=='WEBP')throw Error('展示图片格式错误');variants.push({width:Number(key),bytes:data});}
+          const name=crypto.randomUUID()+'.'+types[file.type],url='/personal/uploads/'+name,dir=path.join(dataRoot,'personal/uploads');await fs.promises.mkdir(dir,{recursive:true});await fs.promises.writeFile(path.join(dir,name),bytes,{flag:'wx'});
+          for(const variant of variants){const target=path.join(dataRoot,'.media-cache',variantKey(url,variant.width));await fs.promises.mkdir(path.dirname(target),{recursive:true});await fs.promises.writeFile(target,variant.bytes,{flag:'wx'});}
+          reply(res,200,{url});
+        }catch(error){reply(res,400,{error:error.message});}});return;
+      }
       if (req.headers.origin !== origin || req.headers['x-blog-editor'] !== '1' || !String(req.headers['content-type']).startsWith('application/json')) return reply(res,403,{error:'请求来源无效'});
       let body = ''; req.setEncoding('utf8');
       req.on('data', chunk => { body += chunk; if (body.length > 14500000) req.destroy(); });
@@ -225,10 +254,23 @@ http.createServer((req,res) => {
       return;
     }
     if (req.method !== 'GET') return reply(res,405,'Method not allowed','text/plain; charset=utf-8');
+    if(/^\/(?:personal\/(?:character(?:-mask)?\.png|wallpapers\/wallpaper-[0-9]{2}\.png|uploads\/[a-f0-9-]{36}\.(?:png|jpg|webp|gif))|(?:public|private)\/images\/[a-f0-9-]{36}\.(?:png|jpg|webp|gif))$/.test(pathname)){
+      const width=imageWidth(requestUrl.searchParams.get('w')),sourceRoot=/^\/(?:personal\/uploads|public\/images|private\/images)\//.test(pathname)?dataRoot:root,source=path.join(sourceRoot,pathname.slice(1));
+      if(!fs.existsSync(source))return reply(res,404,'Not found','text/plain');
+      const prepared=path.join(dataRoot,'.media-cache',variantKey(pathname,width));
+      let bytes,type='image/webp';
+      if(width)try{bytes=fs.existsSync(prepared)?await fs.promises.readFile(prepared):await localVariant(source,path.join(dataRoot,'.media-cache/generated'),width);}catch{}
+      if(!bytes){bytes=await fs.promises.readFile(source);type={'.png':'image/png','.jpg':'image/jpeg','.gif':'image/gif','.webp':'image/webp'}[path.extname(source)];}
+      const tag='"'+crypto.createHash('sha256').update(bytes).digest('hex')+'"';res.writeHead(req.headers['if-none-match']===tag?304:200,{'Content-Type':type,'Cache-Control':'private, no-cache','ETag':tag});return res.end(req.headers['if-none-match']===tag?undefined:bytes);
+    }
     let file = files[pathname]; if (!file && /^\/posts\/[a-zA-Z0-9_-]+\.md$/.test(pathname)) file = pathname.slice(1);
     if (!file && /^\/assets\/emoji\/[a-f0-9-]+\.svg$/.test(pathname)) file = pathname.slice(1);
     if (!file && /^\/(?:content-parser|content-renderer|content-sandbox|content-editor)\.js$/.test(pathname)) file = pathname.slice(1);
     if (!file && pathname === '/content.css') file = 'content.css';
+    if(!file&&/^\/(?:media|media-upload|media-assets)\.js$/.test(pathname))file=pathname.slice(1);
+    if(!file&&pathname==='/companion-loader.js')file='companion-loader.js';
+    if(!file&&/^\/assets\/media\/[a-z0-9-]+\.webp$/.test(pathname))file=pathname.slice(1);
+    if(!file&&/^\/assets\/fonts\/[a-zA-Z0-9-]+\.(?:woff2|txt|md)$/.test(pathname))file=pathname.slice(1);
     if (!file && !pathname.includes('..') && /^\/assets\/content\/(?:[a-zA-Z0-9_.-]+\.(?:js|css|json|txt)|(?:chunks|fonts)\/[a-zA-Z0-9_.-]+\.(?:js|woff2?|ttf))$/.test(pathname)) file = pathname.slice(1);
     if (!file && /^\/personal\/wallpapers\/wallpaper-[0-9]{2}\.png$/.test(pathname)) file = pathname.slice(1);
     if (!file && /^\/personal\/uploads\/[a-f0-9-]{36}\.(png|jpg|webp|gif)$/.test(pathname)) file = pathname.slice(1);

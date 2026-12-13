@@ -62,14 +62,15 @@
     };
     const observer=new MutationObserver(paint);observer.observe(document.body,{attributes:true,attributeFilter:['class']});session.cleanup.push(()=>observer.disconnect());paint();
   }
-  async function render(host,source,{legacy=false,interactive=true,onEdit=null}={}) {
+  async function render(host,source,{legacy=false,interactive=true,onEdit=null,onParsed=null}={}) {
     dispose(host);
     const session={dead:false,cleanup:[],controllers:[],observer:null};sessions.set(host,session);
     await load('core');if(session.dead)return {headings:[],blocks:[]};
     const {MarkdownIt,DOMPurify}=window.BlogContentVendor, parser=window.BlogContentParser(MarkdownIt);
     const parsed=parser.parse(source,{legacy});host.classList.add('rich-content');
-    host.innerHTML=DOMPurify.sanitize(parsed.html,{ALLOWED_TAGS:['p','br','h1','h2','h3','h4','h5','h6','strong','em','s','del','ul','ol','li','blockquote','hr','a','table','thead','tbody','tr','th','td','code','pre','img','span','div','input'],ALLOWED_ATTR:['href','src','alt','title','loading','referrerpolicy','target','rel','class','id','data-content-slot','start','type','disabled','checked','aria-label','style'],FORBID_ATTR:['name']});
+    host.innerHTML=DOMPurify.sanitize(parsed.html,{ALLOWED_TAGS:['p','br','h1','h2','h3','h4','h5','h6','strong','em','s','del','ul','ol','li','blockquote','hr','a','table','thead','tbody','tr','th','td','code','pre','img','span','div','input'],ALLOWED_ATTR:['href','src','srcset','sizes','data-media-src','data-media-srcset','decoding','fetchpriority','alt','title','loading','referrerpolicy','target','rel','class','id','data-content-slot','start','type','disabled','checked','aria-label','style'],FORBID_ATTR:['name']});
     for(const table of host.querySelectorAll('table')) {const scroll=element('div','content-table-scroll');scroll.tabIndex=0;scroll.setAttribute('aria-label','可横向滚动的表格');table.before(scroll);scroll.append(table);}
+    for(const img of host.querySelectorAll('img[data-media-src]'))if(!img.closest('a')){const url=new URL(img.dataset.mediaSrc,location.href);if(url.origin===location.origin){const link=element('a');link.href=url.pathname;link.target='_blank';link.rel='noopener noreferrer';link.title='查看原图';img.before(link);link.append(img);}}
     const jobs=[];
     for(const [index,block] of parsed.blocks.entries()) {
       const slot=host.querySelector(`[data-content-slot="${index}"]`);if(!slot)continue;
@@ -96,6 +97,7 @@
         box.__start=()=>{if(!stopped)start();};session.observer.observe(box);
       }else status.textContent='点击运行查看交互效果';
     }
+    window.BlogMedia?.watch(host);onParsed?.(parsed);
     await Promise.allSettled(jobs);return parsed;
   }
   function dispose(host){const session=sessions.get(host);if(!session)return;session.dead=true;session.observer?.disconnect();session.controllers.forEach(c=>c.destroy());session.cleanup.forEach(fn=>fn());sessions.delete(host);}

@@ -8,6 +8,10 @@ const source = path.resolve(here, '..');
 const target = path.join(here, 'public');
 const files = ['index.html','content.css','content-parser.js','content-sandbox.js','content-renderer.js','content-editor.js','app.js','emoji.js','emoji-picker.js','config.js','style.css','home.css','editor.html','editor.js','editor.css','posts/hello-world.md','assets/wallpaper.png','assets/wallpaper-night.png','assets/uptime-mascot.png'];
 const contentManifest = JSON.parse(await readFile(path.join(source,'assets/content/manifest.json'),'utf8'));
+files.push('media.js','media-assets.js','media-upload.js','companion-loader.js');
+const mediaManifest=JSON.parse(await readFile(path.join(source,'assets/media/manifest.json'),'utf8'));
+for(const entry of mediaManifest.files){if(!/^[a-z0-9-]+\.webp$/.test(entry.file))throw Error('Invalid media manifest');files.push('assets/media/'+entry.file);}
+for(const file of await readdir(path.join(source,'assets/fonts'))){if(!/^[a-zA-Z0-9-]+\.(?:woff2|txt|md)$/.test(file))throw Error('Unexpected font file');files.push('assets/fonts/'+file);}
 for (const entry of contentManifest.files) { if (entry.path.includes('..') || !/^(?:[a-zA-Z0-9_.-]+\.(?:js|css|txt)|(?:chunks|fonts)\/[a-zA-Z0-9_.-]+\.(?:js|woff2?|ttf))$/.test(entry.path)) throw new Error('Invalid content asset manifest'); files.push('assets/content/' + entry.path); }
 for (const file of await readdir(path.join(source,'assets','emoji'))) if (/^[a-f0-9-]+\.svg$/.test(file)) files.push('assets/emoji/' + file);
 await mkdir(target, {recursive:true});
@@ -17,6 +21,7 @@ for (const file of files) {
 }
 await copyFile(path.join(here, 'giscus-comments.mjs'), path.join(target, 'giscus-comments.mjs'));
 await copyFile(path.join(here, 'cloud.css'), path.join(target, 'cloud.css'));
+await writeFile(path.join(target,'_headers'),'/assets/media/*\n  Cache-Control: public, max-age=31536000, immutable\n/assets/fonts/*\n  Cache-Control: public, max-age=31536000, immutable\n');
 function replaceOnce(text, from, to, name) {
   if (!text.includes(from) || text.indexOf(from) !== text.lastIndexOf(from)) throw new Error(`Cannot safely adapt ${name}; inspect current source.`);
   return text.replace(from, to);
@@ -32,7 +37,7 @@ const comments = replaceOnce(await readFile(path.join(here, 'giscus-comments.mjs
 app = replaceOnce(app, '(() => {\n  const config = window.BLOG;', `(() => {\n${comments}\n  const config = window.BLOG;`, 'comment helper injection');
 app = replaceOnce(app, '  const app = document.querySelector(\'#app\');', "  const app = document.querySelector('#app');\n  let cloudAdmin = false;", 'admin state');
 app = replaceOnce(app, "    if (location.hostname !== '127.0.0.1' || location.port !== '4173') return;", '    if (!cloudAdmin) return;', 'edit visibility');
-const commentAnchor = "    try {\n      let content = post.body;";
+const commentAnchor = "    try {\n      window.BlogContent.load('core').catch(()=>{});\n      let content = post.body;";
 const commentMount = `    const comments = app.querySelector('.comments-placeholder');
     if (comments && (post.private || post.scheduledAt)) { comments.remove(); }
     else if (comments) {
@@ -58,6 +63,7 @@ const commentMount = `    const comments = app.querySelector('.comments-placehol
       catch { widget.textContent = '留言暂时不可用。'; }
     }
     try {
+      window.BlogContent.load('core').catch(()=>{});
       let content = post.body;`;
 app = replaceOnce(app, commentAnchor, commentMount, 'comment mount');
 const bootstrap = `  const adminLink = document.createElement('a');

@@ -46,6 +46,7 @@
   }
   async function upload(file) {
     if (!['image/png','image/jpeg','image/webp','image/gif'].includes(file.type) || file.size > 10 * 1024 * 1024) throw new Error('请选择不超过 10 MB 的 PNG、JPG、WebP 或 GIF 图片');
+    if(window.BlogMediaUpload){const body=await window.BlogMediaUpload.form(file);const response=await fetch('/api/image',{method:'POST',headers:{'X-Blog-Editor':'1'},body});const result=await response.json();if(!response.ok)throw new Error(result.error||'图片上传失败');return result.url;}
     const image = await new Promise((resolve,reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('图片读取失败')); reader.readAsDataURL(file); });
     const res = await fetch('/api/image',{method:'POST',headers:{'Content-Type':'application/json','X-Blog-Editor':'1'},body:JSON.stringify({image})}); const result = await res.json(); if (!res.ok) throw new Error(result.error || '图片上传失败'); return result.url;
   }

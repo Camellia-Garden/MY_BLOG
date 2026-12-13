@@ -1,0 +1,66 @@
+{
+  "assets": {
+    "wallpaper": {
+      "480": "/assets/media/wallpaper-480-2019eefb41eb.webp",
+      "960": "/assets/media/wallpaper-960-1c16e8e21dbb.webp",
+      "1600": "/assets/media/wallpaper-1600-402184059b3f.webp"
+    },
+    "wallpaper-night": {
+      "480": "/assets/media/wallpaper-night-480-1a7d917e8323.webp",
+      "960": "/assets/media/wallpaper-night-960-706f826c2911.webp",
+      "1600": "/assets/media/wallpaper-night-1600-a6d63b5ffccc.webp"
+    },
+    "uptime-mascot": {
+      "480": "/assets/media/uptime-mascot-480-749f256cdff0.webp",
+      "960": "/assets/media/uptime-mascot-960-9c35cbbc93dc.webp",
+      "1600": "/assets/media/uptime-mascot-1600-e92eecd0a0d4.webp"
+    }
+  },
+  "files": [
+    {
+      "file": "wallpaper-480-2019eefb41eb.webp",
+      "sha256": "2019eefb41eb532e0460da3c416e2831811956511dd8a8111fe3aeac34ef4a3f",
+      "bytes": 22636
+    },
+    {
+      "file": "wallpaper-960-1c16e8e21dbb.webp",
+      "sha256": "1c16e8e21dbbca9487c2f2de3356e71fb0a1ccf5b94fad708abb59697315589d",
+      "bytes": 77848
+    },
+    {
+      "file": "wallpaper-1600-402184059b3f.webp",
+      "sha256": "402184059b3fb358e45116fdcfef08041d527d6111c7792908d2b594a4be2328",
+      "bytes": 177476
+    },
+    {
+      "file": "wallpaper-night-480-1a7d917e8323.webp",
+      "sha256": "1a7d917e83230211f4d48a3d81c8eaf871c1f3f8bb3e3c43ba7a42a68fb99f00",
+      "bytes": 23838
+    },
+    {
+      "file": "wallpaper-night-960-706f826c2911.webp",
+      "sha256": "706f826c291154a4c6cf152360d2ae2bf28a9e042d6b34242345af0f52a6ce05",
+      "bytes": 86794
+    },
+    {
+      "file": "wallpaper-night-1600-a6d63b5ffccc.webp",
+      "sha256": "a6d63b5ffccc17f6692431adcc04c4fe712854c0327ebe0ba4795a1e57c71c89",
+      "bytes": 198980
+    },
+    {
+      "file": "uptime-mascot-480-749f256cdff0.webp",
+      "sha256": "749f256cdff0e9e7931fcd7c63ba40a3c1d369b3ad87d28003d674098df8a723",
+      "bytes": 64186
+    },
+    {
+      "file": "uptime-mascot-960-9c35cbbc93dc.webp",
+      "sha256": "9c35cbbc93dc028cf06634d034cb3d63906db0074a14636da142cb41adc70136",
+      "bytes": 197794
+    },
+    {
+      "file": "uptime-mascot-1600-e92eecd0a0d4.webp",
+      "sha256": "e92eecd0a0d485717d6b1ccc6419de2866e68f76ae7a57e9dacf28cf9b5ef950",
+      "bytes": 282884
+    }
+  ]
+}

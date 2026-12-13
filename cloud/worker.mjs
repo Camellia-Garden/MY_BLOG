@@ -4,6 +4,8 @@ import { readState, writeState } from './d1-state.mjs';
 import { applyMutation } from './mutate-blog.mjs';
 import { verifySession } from './admin-session.mjs';
 import { beginGithubLogin, finishGithubLogin } from './github-oauth.mjs';
+import mediaPolicy from '../media-policy.cjs';
+const {WIDTHS,imageWidth,variantKey,summary,animated}=mediaPolicy;
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const SESSION_NAME = '__Host-camellia-session';
@@ -49,6 +51,26 @@ async function readLimited(request, limit) {
   return bytes;
 }
 async function imageUpload(request, env) {
+  if ((request.headers.get('Content-Type') || '').startsWith('multipart/form-data')) {
+    let form;
+    try { const bytes=await readLimited(request,13*1024*1024);form=await new Response(bytes,{headers:{'Content-Type':request.headers.get('Content-Type')}}).formData(); }
+    catch { return json({error:'图片上传数据无效或过大'},400); }
+    const original=form.get('original');
+    if (!(original instanceof Blob) || !IMAGE_TYPES[original.type] || original.size>MAX_IMAGE_BYTES) return json({error:'原图格式无效或超过 10 MB'},400);
+    const bytes=new Uint8Array(await original.arrayBuffer());
+    if(!imageValid(bytes,original.type))return json({error:'图片文件内容与格式不符'},400);
+    const variants=[];
+    for(const [name,file] of form){
+      if(name==='original')continue;
+      if(!WIDTHS.includes(Number(name)) || !(file instanceof Blob) || file.type!=='image/webp' || file.size>1024*1024 || variants.some(v=>v.width===Number(name)))return json({error:'展示图片无效'},400);
+      const data=new Uint8Array(await file.arrayBuffer());if(!imageValid(data,'image/webp') || animated(bytes,original.type))return json({error:'展示图片格式无效，动图须保留原动画'},400);
+      variants.push({width:Number(name),bytes:data});
+    }
+    const path=`/private/images/${crypto.randomUUID()}.${IMAGE_TYPES[original.type]}`;
+    await env.IMAGES.put(path.slice(1),bytes,{httpMetadata:{contentType:original.type},customMetadata:{variants:variants.map(v=>v.width).join(',')}});
+    for(const variant of variants)await env.IMAGES.put(variantKey(path,variant.width),variant.bytes,{httpMetadata:{contentType:'image/webp'}});
+    return json({url:path});
+  }
   const type = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
   if (!IMAGE_TYPES[type]) return json({error:'请选择 PNG、JPG、WebP 或 GIF 图片'}, 400);
   let bytes;
@@ -71,13 +93,39 @@ async function projectFileRead(path, env) {
   const object = await env.IMAGES.get(path.slice(1)); if (!object) return new Response('Not found',{status:404});
   return new Response(object.body,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':'attachment','X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'}});
 }
-async function imageRead(path, env) {
-  const object = await env.IMAGES.get(path.slice(1));
-  if (!object) return new Response('Not found', {status:404});
-  const headers = new Headers({'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'});
-  object.writeHttpMetadata(headers);
-  headers.set('Cache-Control','private, no-store'); headers.set('Vary','Cookie');
-  return new Response(object.body, {headers});
+async function imageRead(path, env, request, ctx) {
+  // The caller has already checked current visibility. Cached bytes never bypass it.
+  const width=imageWidth(new URL(request.url).searchParams.get('w'));
+  const cache=globalThis.caches?.default;
+  const cacheKey=new Request(new URL('/__media-cache/v1'+path+'?w='+width,env.PUBLIC_ORIGIN));
+  let response=cache?await cache.match(cacheKey):null;
+  const cacheHit=!!response;
+  if(!response){
+    let object=width?await env.IMAGES.get(variantKey(path,width)):null;
+    const optimized=!!object;
+    if(!object)object=await env.IMAGES.get(path.slice(1));
+    if(!object)return new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
+    const headers=new Headers({'X-Content-Type-Options':'nosniff','Cache-Control':'public, max-age=3600','X-Blog-Image':optimized?'display':'original'});
+    object.writeHttpMetadata(headers);
+    if(optimized)headers.set('Content-Type','image/webp');
+    if(object.httpEtag)headers.set('ETag',object.httpEtag);
+    response=new Response(object.body,{headers});
+  }
+  const headers=new Headers(response.headers);
+  headers.set('X-Blog-Cache',cache?(cacheHit?'HIT':'MISS'):'BYPASS');
+  headers.set('Cache-Control',path.startsWith('/private/')?'private, no-store':'private, no-cache');headers.set('Vary','Cookie');
+  const tag=headers.get('ETag'),match=request.headers.get('If-None-Match');
+  if(tag&&match&&match.split(',').some(t=>t.trim().replace(/^W\//,'')===tag)){response.body?.cancel().catch(()=>{});return new Response(null,{status:304,headers});}
+  if(cache&&!cacheHit){const put=cache.put(cacheKey,response.clone()).catch(()=>{});if(ctx?.waitUntil)ctx.waitUntil(put);else await put;}
+  return new Response(response.body,{headers});
+}
+
+async function readableResponse(request,body,type='application/json; charset=utf-8') {
+  const bytes=new TextEncoder().encode(body);
+  const tag='"'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')+'"';
+  const headers={'Content-Type':type,'Cache-Control':'private, no-cache','Vary':'Cookie','ETag':tag,'X-Content-Type-Options':'nosniff'};
+  const match=request.headers.get('If-None-Match');
+  return match&&match.split(',').some(t=>t.trim().replace(/^W\//,'')===tag)?new Response(null,{status:304,headers}):new Response(bytes,{headers});
 }
 
 // Public data must be filtered on the server, before any response reaches a visitor.
@@ -117,7 +165,8 @@ async function protectContentAssets(env, data, payload) {
     const target = isImage ? (privateTarget ? '/private/images/' : '/public/images/') : (privateTarget ? '/private/files/' : '/public/files/');
     const next = `${target}${crypto.randomUUID()}${ext}`;
     const types = {'.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.gif':'image/gif'};
-    await env.IMAGES.put(next.slice(1),object.body,{httpMetadata:{contentType:isImage ? types[ext] : 'application/octet-stream'}});
+    await env.IMAGES.put(next.slice(1),object.body,{httpMetadata:{contentType:isImage ? types[ext] : 'application/octet-stream'},...(object.customMetadata?{customMetadata:object.customMetadata}:{})});
+    if(isImage)for(const width of WIDTHS){const variant=await env.IMAGES.get(variantKey(original,width));if(variant)await env.IMAGES.put(variantKey(next,width),variant.body,{httpMetadata:{contentType:'image/webp'}});}
     replacements.set(original,next);
     if (privateTarget && original.startsWith('/personal/')) { if (!Array.isArray(data.privateBlockedAssets)) data.privateBlockedAssets = []; if (!data.privateBlockedAssets.includes(original)) data.privateBlockedAssets.push(original); }
   }
@@ -132,7 +181,7 @@ async function protectContentAssets(env, data, payload) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url), path = url.pathname;
     try {
       const canonical = new URL(env.PUBLIC_ORIGIN);
@@ -145,28 +194,42 @@ export default {
       if (path === '/api/session' && request.method === 'GET') return json({authenticated:await isAdmin(request, env)});
       if (path === '/api/time' && request.method === 'GET') return json({now:Date.now()});
       if (path === '/api/capabilities' && request.method === 'GET') return json({momentMood:true});
+      if (request.method==='GET' && /^\/api\/(post|album|project)\//.test(path)) {
+        const state=await readState(env.DB);if(!state)return new Response('Unavailable',{status:503});
+        const visible=await isAdmin(request,env)?materializeDue(structuredClone(state.data)):publicData(state.data);
+        const [,kind,key]=/^\/api\/(post|album|project)\/(.*)$/.exec(path);
+        let item;
+        if(kind==='post'){let slug;try{slug=decodeURIComponent(key);}catch{return new Response('Not found',{status:404});}item=(visible.posts||[]).find(p=>p.slug===slug);}
+        else if(/^\d+$/.test(key))item=(visible[kind==='album'?'albums':'projects']||[])[Number(key)];
+        if(!item)return new Response('Not found',{status:404,headers:{'Cache-Control':'no-store'}});
+        if(kind==='post'){if(typeof item.body!=='string')return new Response('Not found',{status:404});return readableResponse(request,item.body,'text/plain; charset=utf-8');}
+        return readableResponse(request,JSON.stringify(item));
+      }
       if (path === '/blog-data.js' && request.method === 'GET') {
         const state = await readState(env.DB);
         if (!state) return new Response('/* 博客数据尚未初始化 */', {status:503, headers:{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'no-store'}});
         const visible = await isAdmin(request, env) ? materializeDue(structuredClone(state.data)) : publicData(state.data);
+        if(url.searchParams.get('view')==='summary')return readableResponse(request,`window.BLOG_DATA = ${JSON.stringify(summary(visible))};`,'application/javascript; charset=utf-8');
         return new Response(`window.BLOG_DATA = ${JSON.stringify(visible)};`, {headers:{'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'private, no-store','Vary':'Cookie','X-Content-Type-Options':'nosniff'}});
       }
       if ((path.startsWith('/public/images/') || path.startsWith('/public/files/')) && request.method === 'GET') {
         if (!IMAGE_PATH.test(path) && !FILE_PATH.test(path)) return new Response('Not found',{status:404});
         const state = await readState(env.DB); if (!state) return new Response('Unavailable',{status:503,headers:{'Cache-Control':'no-store'}});
         if (!JSON.stringify(publicData(state.data)).includes(path) && !(await isAdmin(request, env))) return new Response('Not found',{status:404,headers:{'Cache-Control':'private, no-store'}});
-        return IMAGE_PATH.test(path) ? await imageRead(path, env) : await projectFileRead(path, env);
+        return IMAGE_PATH.test(path) ? await imageRead(path, env, request, ctx) : await projectFileRead(path, env);
       }
       if ((path.startsWith('/private/images/') || path.startsWith('/private/files/')) && request.method === 'GET') {
         if (!(await isAdmin(request, env))) return new Response('Not found',{status:404,headers:{'Cache-Control':'private, no-store'}});
-        if (IMAGE_PATH.test(path)) return await imageRead(path, env);
+        if (IMAGE_PATH.test(path)) return await imageRead(path, env, request, ctx);
         if (FILE_PATH.test(path)) return await projectFileRead(path, env);
         return new Response('Not found',{status:404});
       }
       if ((/^\/personal\/project-files\/[a-f0-9-]{36}$/.test(path) || publicImagePath(path)) && request.method === 'GET') {
+        // These dedicated decorative paths cannot be attached to private posts.
+        if(/^\/personal\/(?:character(?:-mask)?\.png|wallpapers\/wallpaper-[0-9]{2}\.png)$/.test(path))return imageRead(path,env,request,ctx);
         const state = await readState(env.DB); if (!state) return new Response('Unavailable',{status:503,headers:{'Cache-Control':'no-store'}});
         if (Array.isArray(state.data.privateBlockedAssets) && state.data.privateBlockedAssets.includes(path) && !(await isAdmin(request, env))) return new Response('Not found',{status:404,headers:{'Cache-Control':'private, no-store'}});
-        return FILE_PATH.test(path) ? await projectFileRead(path, env) : await imageRead(path, env);
+        return FILE_PATH.test(path) ? await projectFileRead(path, env) : await imageRead(path, env, request, ctx);
       }
       if (path === '/editor' || path === '/editor.html') {
         if (request.method !== 'GET') return json({error:'方法不支持'}, 405);
@@ -206,7 +269,7 @@ export default {
         if (!trustedOrigin(request, env)) return json({error:'请求来源无效'}, 403);
         return json({ok:true}, 200, {'Set-Cookie':`${SESSION_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`});
       }
-      if (path.startsWith('/api/') || path.startsWith('/auth/') || path.startsWith('/personal/') || path.startsWith('/private/') || path.startsWith('/public/')) return new Response('Not found', {status:404});
+      if (path.startsWith('/api/') || path.startsWith('/auth/') || path.startsWith('/personal/') || path.startsWith('/private/') || path.startsWith('/public/') || path.startsWith('/optimized/') || path.startsWith('/__media-cache/')) return new Response('Not found', {status:404});
       return env.ASSETS.fetch(request);
     } catch { return json({error:'服务暂时不可用，请稍后重试'}, 500); }
   },

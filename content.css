@@ -33,3 +33,7 @@ body.night-mode .article-page :is(.article-toc,.article-mobile-toc){--toc-ink:#d
   .article-page .article-mobile-toc .toc-link{min-height:42px;padding-top:10px;padding-bottom:10px}.article-page .article-mobile-toc .toc-branch{min-height:42px}
   body.night-mode .article-page .article-mobile-toc:not([hidden]){background:#26374b;border-color:#94b1c340}
 }
+/* Reserve space before nearby Markdown images begin decoding. */
+.rich-content img.media-loading{display:block;width:100%;min-height:180px;aspect-ratio:16/10;object-fit:contain;background:rgba(143,164,174,.08);border-radius:8px}
+.browse-more{display:block;margin:28px auto 8px}
+.browse-more[hidden]{display:none}
