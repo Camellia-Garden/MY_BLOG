@@ -3,12 +3,14 @@
     "wallpaper": {
       "480": "/assets/media/wallpaper-480-2019eefb41eb.webp",
       "960": "/assets/media/wallpaper-960-1c16e8e21dbb.webp",
-      "1600": "/assets/media/wallpaper-1600-402184059b3f.webp"
+      "1600": "/assets/media/wallpaper-1600-402184059b3f.webp",
+      "full": "/assets/media/wallpaper-full-e34e7df825bc.webp"
     },
     "wallpaper-night": {
       "480": "/assets/media/wallpaper-night-480-1a7d917e8323.webp",
       "960": "/assets/media/wallpaper-night-960-706f826c2911.webp",
-      "1600": "/assets/media/wallpaper-night-1600-a6d63b5ffccc.webp"
+      "1600": "/assets/media/wallpaper-night-1600-a6d63b5ffccc.webp",
+      "full": "/assets/media/wallpaper-night-full-f371d366e294.webp"
     },
     "uptime-mascot": {
       "480": "/assets/media/uptime-mascot-480-749f256cdff0.webp",
@@ -33,6 +35,11 @@
       "bytes": 177476
     },
     {
+      "file": "wallpaper-full-e34e7df825bc.webp",
+      "sha256": "e34e7df825bcf58016b3b702b8cd4f1be4d51d00887620596b3f4f18ac6d023b",
+      "bytes": 244388
+    },
+    {
       "file": "wallpaper-night-480-1a7d917e8323.webp",
       "sha256": "1a7d917e83230211f4d48a3d81c8eaf871c1f3f8bb3e3c43ba7a42a68fb99f00",
       "bytes": 23838
@@ -46,6 +53,11 @@
       "file": "wallpaper-night-1600-a6d63b5ffccc.webp",
       "sha256": "a6d63b5ffccc17f6692431adcc04c4fe712854c0327ebe0ba4795a1e57c71c89",
       "bytes": 198980
+    },
+    {
+      "file": "wallpaper-night-full-f371d366e294.webp",
+      "sha256": "f371d366e29474020407ea57dee1e1f67637392d035303fabea78e0136c64fe6",
+      "bytes": 272204
     },
     {
       "file": "uptime-mascot-480-749f256cdff0.webp",

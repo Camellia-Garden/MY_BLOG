@@ -4,7 +4,7 @@
   const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const local=src=>/^\/(?:personal\/(?:uploads\/[a-f0-9-]{36}\.(?:png|jpg|webp|gif)|wallpapers\/wallpaper-\d{2}\.png|character(?:-mask)?\.png)|(?:public|private)\/images\/[a-f0-9-]{36}\.(?:png|jpg|webp|gif))$/.test(src);
   function url(src,width=960){return local(src)&&!src.endsWith('.gif')?src+'?w='+width:src;}
-  function asset(name,width=innerWidth<=660?960:1600){return assets[name]?.[width]||'/assets/'+name+'.png';}
+  function asset(name,width){if(width===undefined&&assets[name]?.full)return assets[name].full;return assets[name]?.[width??(innerWidth<=660?960:1600)]||'/assets/'+name+'.png';}
   function image(src,alt='',{className='',sizes='(max-width: 660px) calc(100vw - 36px), 680px',eager=false,theme='',onload='',onerror=''}={}){
     // Pick a bounded viewport size without inventing srcset widths for small originals.
     const width=sizes==='88px'?480:innerWidth<=660?960:1600;

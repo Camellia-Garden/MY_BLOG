@@ -12,6 +12,11 @@ for(const name of ['wallpaper','wallpaper-night','uptime-mascot']){
     const sha256=crypto.createHash('sha256').update(bytes).digest('hex'),file=`${name}-${width}-${sha256.slice(0,12)}.webp`;
     await fs.writeFile(path.join(dir,file),bytes);assets[name][width]='/assets/media/'+file;files.push({file,sha256,bytes:bytes.length});
   }
+  if(name.startsWith('wallpaper')){
+    const bytes=await sharp(path.join(root,'assets',name+'.png')).webp({quality:82,alphaQuality:100}).toBuffer();
+    const sha256=crypto.createHash('sha256').update(bytes).digest('hex'),file=`${name}-full-${sha256.slice(0,12)}.webp`;
+    await fs.writeFile(path.join(dir,file),bytes);assets[name].full='/assets/media/'+file;files.push({file,sha256,bytes:bytes.length});
+  }
 }
 await fs.writeFile(path.join(dir,'manifest.json'),JSON.stringify({assets,files},null,2)+'\n');
 await fs.writeFile(path.join(root,'media-assets.js'),'window.BLOG_MEDIA_ASSETS = '+JSON.stringify(assets)+';\n');
