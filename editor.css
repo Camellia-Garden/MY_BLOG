@@ -17,6 +17,28 @@
 
 #album-photo-error{color:#a34444;font-size:13px;line-height:1.5}
 
+#album-form{grid-template-columns:minmax(0,1fr)}
+#album-drop{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:16px;border:1px dashed #a7c4b6;border-radius:12px;background:#f4faf580;color:#456657;font-size:13px}
+#album-drop.dragging{outline:2px solid #789c8e;background:#e0eee5}
+.album-pickers{display:flex;flex-wrap:wrap;gap:10px}
+.album-pickers .cover-file-picker{min-height:44px;place-items:center;overflow:hidden;font-size:13px}
+.album-pickers .cover-file-picker:first-child{background:#537d6e;color:white;border-color:transparent}
+.album-pickers label:has(:disabled){opacity:.55}
+#album-hint{color:#637c70;font-size:12px}
+#album-upload-progress{max-height:9.6em;overflow:auto}
+#album-upload-progress:empty,.album-touch-tip{display:none}
+#album-upload-progress .failed{color:#a34444}
+body.night-mode #album-drop{background:#1d2c3c66;border-color:#638476}
+body.night-mode #album-drop.dragging{background:#34504e}
+body.night-mode :is(#album-drop,#album-hint,#album-upload-progress){color:#c3dbd2}
+body.night-mode #album-upload-progress .failed{color:#ffbbb5}
+@media(pointer:coarse),(max-width:480px){
+  .album-desktop-tip{display:none}
+  .album-touch-tip{display:inline}
+  #album-drop{padding:12px}
+  .album-pickers .cover-file-picker{flex:1 1 auto;padding-inline:9px}
+}
+
 .album-upload-recovery{display:flex;flex-wrap:wrap;gap:8px}.album-upload-recovery:has(>button:not([hidden])){margin-top:-12px}.album-upload-recovery button{border:1px solid #cbded1;border-radius:8px;background:#fff;color:#456657;padding:8px 12px;cursor:pointer}
 
 .editor-panel label.privacy-option{display:flex;align-items:center;gap:10px;font-size:13px}.privacy-option input{width:18px;height:18px;accent-color:#72998c}

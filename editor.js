@@ -40,8 +40,37 @@
   function imagePreviews() {
     for (const [id, paths] of [['post-cover-preview', postCover ? [postCover] : []], ['moment-image-preview', momentImages], ['album-image-preview', albumImages]]) {
       const root = byId(id); root.replaceChildren();
-      paths.forEach((path,index) => { const item = document.createElement('div'); item.className = 'image-preview'; const img = document.createElement('img'); img.src = path; img.alt = id === 'album-image-preview' ? `查看并旋转照片 ${index + 1}` : '图片预览'; if (id === 'album-image-preview') { img.tabIndex = 0; img.setAttribute('role','button'); img.addEventListener('click', () => openAlbumPhoto(index)); img.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAlbumPhoto(index); } }); } const button = document.createElement('button'); button.type = 'button'; button.textContent = '移除'; button.setAttribute('aria-label', `移除图片 ${index + 1}`); button.addEventListener('click', () => { if (id === 'post-cover-preview') { byId('remove-post-cover').click(); return; } else if (id === 'moment-image-preview') momentImages.splice(index,1); else albumImages.splice(index,1); imagePreviews(); }); item.append(img,button); root.append(item); });
+      const isAlbum = id === 'album-image-preview';
+      paths.forEach((path,index) => {
+        const item = document.createElement('div');
+        item.className = 'image-preview';
+        const img = document.createElement('img');
+        img.alt = isAlbum ? `查看并旋转照片 ${index + 1}` : '图片预览';
+        if (isAlbum) {
+          img.loading = 'lazy';
+          img.tabIndex = 0;
+          img.setAttribute('role','button');
+          img.addEventListener('click', () => openAlbumPhoto(index));
+          img.addEventListener('keydown', e => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAlbumPhoto(index); }
+          });
+        }
+        img.src = isAlbum && /^\/(personal\/uploads|private\/images|public\/images)\//.test(path) ? path + '?w=480' : path;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = '移除';
+        button.setAttribute('aria-label', `移除图片 ${index + 1}`);
+        button.disabled = isAlbum && albums.elements.selection.disabled;
+        button.addEventListener('click', () => {
+          if (id === 'post-cover-preview') { byId('remove-post-cover').click(); return; }
+          paths.splice(index,1);
+          imagePreviews();
+        });
+        item.append(img,button);
+        root.append(item);
+      });
     }
+    updateAlbumCount();
     updatePostCoverStatus();
   }
   async function upload(file) {
@@ -233,13 +262,32 @@
     throw new Error('图片过大，自动压缩失败，请换一张图片');
   }
   async function prepareAlbumPhoto(file) {
+    if (!file.type || file.type === 'application/octet-stream') {
+      const ext = file.name.split('.').pop().toLowerCase();
+      const mime = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp'}[ext];
+      if (typeof mime === 'string') file = new File([file],file.name,{type:mime});
+    }
     const type = String(file.type || '').toLowerCase();
     if (type === 'image/gif') { if (file.size > ALBUM_TARGET_BYTES) throw new Error('GIF 动图超过 5 MB，暂不支持自动压缩以免丢失动画'); return file; }
     if (!type.startsWith('image/')) throw new Error('请选择图片文件');
     if (file.size <= ALBUM_TARGET_BYTES && ['image/png','image/jpeg','image/webp'].includes(type)) return file;
     return encodePhoto(await readPhoto(file),type);
   }
-  let albumUploadPromise = null, albumFailedFiles = [], albumSavePending = false;
+  let albumUploadPromise = null, albumSavePending = false;
+  // Keep selection order independent of network completion and retry order.
+  const albumJobs = [];
+  const albumPickers = [byId('album-image-file'),byId('album-files')];
+  const albumProgress = byId('album-upload-progress');
+  function updateAlbumCount() {
+    const total = albumImages.length + albumJobs.length;
+    const done = albumJobs.filter(job => job.url).length;
+    const failed = albumJobs.filter(job => job.failed).length;
+    const status = albumJobs.length ? ` · 已上传 ${done}/${albumJobs.length}${failed ? '，失败 ' + failed + ' 张' : ''}` : '';
+    byId('album-count').textContent = `共 ${total} 张，还能添加 ${50 - total} 张${status}`;
+    for (const picker of albumPickers) {
+      picker.disabled = total >= 50 || albumSavePending || (albums.elements.selection.disabled && !albumUploadPromise) || (!albumUploadPromise && !!failed);
+    }
+  }
   function albumState(state, text) {
     window.blogAlbumUnsaved = state !== 'saved' && state !== 'cancelled';
     byId('album-cancel-pending').hidden = !window.blogAlbumUnsaved;
@@ -247,45 +295,126 @@
   }
   window.addEventListener('beforeunload', event => { if (window.blogAlbumUnsaved) { event.preventDefault(); event.returnValue = ''; } });
   function albumRecovery() {
-    byId('album-retry-failed').hidden = !albumFailedFiles.length;
-    byId('album-discard-failed').hidden = !albumFailedFiles.length;
+    const failed = albumJobs.some(job => job.failed);
+    byId('album-retry-failed').hidden = !failed;
+    byId('album-discard-failed').hidden = !failed;
   }
   function albumBusy(busy) {
-    uploading = busy; albums.elements.selection.disabled = busy; byId('album-image-file').disabled = busy;
+    uploading = busy; albums.elements.selection.disabled = busy;
+    updateAlbumCount();
     albums.querySelectorAll('#album-image-preview button, #delete-album, .album-photo-actions button, .album-upload-recovery button').forEach(button => button.disabled = busy);
     document.querySelectorAll('button[type=submit]').forEach(button => button.disabled = (busy && !(button.form === albums && albumUploadPromise && !albumSavePending)) || (button.form === moments && !byId('moment-service-warning').hidden));
   }
-  function startAlbumUpload(files) {
-    if (!files.length || uploading) return;
-    if (albumImages.length + files.length > 50) { message('每本相册最多添加 50 张照片',true); return; }
-    const progress = byId('album-upload-progress'); progress.replaceChildren();
-    const rows = files.map(file => { const row = document.createElement('div'); row.textContent = `${file.name}：等待上传`; progress.append(row); return row; });
-    const results = Array(files.length); let next = 0, finished = 0;
-    albumFailedFiles = []; albumRecovery();
-    albumState('uploading', `照片上传中 0/${files.length}，请保持页面打开`);
-    async function runQueue() { while (next < files.length) { const index = next++, file = files[index]; try { rows[index].textContent = `${file.name}：处理中…`; const prepared = await prepareAlbumPhoto(file); rows[index].textContent = `${file.name}：上传中…`; results[index] = await upload(prepared); rows[index].textContent = `${file.name}：已上传${prepared.size < file.size ? '（已压缩）' : ''}`; } catch(error) { rows[index].textContent = `${file.name}：${error.message || '上传失败'}`; } finally { finished++; albumState('uploading', `照片上传中 ${finished}/${files.length}，请保持页面打开`); } } }
-    const memory = navigator.deviceMemory; const parallel = memory >= 4 && !/Android|iPhone|iPad/i.test(navigator.userAgent) ? 3 : 2;
+  function finishAlbumBatch() {
+    albumImages.push(...albumJobs.map(job => job.url).filter(Boolean));
+    albumJobs.length = 0;
+    albumProgress.replaceChildren();
+    albumRecovery();
+    imagePreviews();
+  }
+  function runAlbumQueue() {
+    let next = 0;
+    function progress() {
+      const done = albumJobs.filter(job => job.url || job.failed).length;
+      const text = `照片上传中 ${done}/${albumJobs.length}${albumSavePending ? '，完成后自动保存' : ''}，请保持页面打开`;
+      albumState(albumSavePending ? 'saving' : 'uploading',text);
+      updateAlbumCount();
+    }
+    async function worker() {
+      // New selections can extend this array while an upload is in flight.
+      while (next < albumJobs.length) {
+        const job = albumJobs[next++];
+        if (job.url) continue;
+        const {file,row} = job;
+        try {
+          row.textContent = `${file.name}：处理中…`;
+          const prepared = await prepareAlbumPhoto(file);
+          row.textContent = `${file.name}：上传中…`;
+          job.url = await upload(prepared);
+          if (!job.url) throw new Error('未收到照片地址');
+          row.textContent = `${file.name}：已上传${prepared.size < file.size ? '（已压缩）' : ''}`;
+          job.file = null;
+        } catch(error) {
+          job.failed = true;
+          row.className = 'failed';
+          row.textContent = `${file.name}：${error.message || '上传失败'}`;
+        }
+        progress();
+      }
+    }
+    for (const job of albumJobs) {
+      if (!job.failed) continue;
+      job.failed = false;
+      job.row.className = '';
+      job.row.textContent = `${job.file.name}：等待重试`;
+    }
+    albumRecovery();
+    progress();
+    const mobile = navigator.maxTouchPoints > 1 || /Android|iPhone|iPad/i.test(navigator.userAgent);
+    const parallel = mobile ? 1 : navigator.deviceMemory >= 4 ? 3 : 2;
     albumUploadPromise = (async () => {
       try {
-        await Promise.all(Array.from({length:Math.min(parallel,files.length)},runQueue));
-        albumImages.push(...results.filter(Boolean)); imagePreviews();
-        albumFailedFiles = files.filter((file,index) => !results[index]); albumRecovery();
-        const failed = albumFailedFiles.length;
-        if (failed) { const text = `${failed} 张照片上传失败，请重试或选择放弃失败照片`; message(text,true); albumState('failed',text); }
-        else if (!albumSavePending) { message('照片上传完成，请保存相册。'); albumState('awaiting-save','照片已上传，请返回编辑面板保存相册'); }
-        return {failed};
+        await Promise.all(Array.from({length:Math.min(parallel,albumJobs.length)},worker));
+        const failed = albumJobs.filter(job => job.failed).length;
+        if (failed) {
+          albumRecovery();
+          const text = `${failed} 张照片上传失败，成功的照片已保留。请重试或放弃失败照片。`;
+          message(text,true); albumState('failed',text);
+        } else {
+          finishAlbumBatch();
+          if (!albumSavePending) {
+            message('照片上传完成，请保存相册。');
+            albumState('awaiting-save','照片已上传，请返回编辑面板保存相册');
+          }
+        }
       } finally { albumUploadPromise = null; albumBusy(albumSavePending); }
     })();
     albumBusy(true);
   }
-  byId('album-image-file').addEventListener('change', e => {
-    const input = e.target, files = Array.from(input.files); input.value = '';
-    if (albumFailedFiles.length) { message('请先重试或放弃之前上传失败的照片。',true); return; }
-    startAlbumUpload(files);
+  function addAlbumFiles(files) {
+    if (!files.length || albumSavePending) return;
+    if (uploading && !albumUploadPromise) { message('正在处理其他文件，请稍后添加照片。',true); return; }
+    if (!albumUploadPromise && albumJobs.length) { message('请先重试或放弃之前上传失败的照片。',true); return; }
+    const remaining = 50 - albumImages.length - albumJobs.length;
+    if (files.length > remaining) { message(`每本相册最多 50 张，还能添加 ${remaining} 张。请重新选择。`,true); return; }
+    for (const file of files) {
+      const row = document.createElement('div');
+      row.textContent = `${file.name}：等待上传`;
+      albumProgress.append(row);
+      albumJobs.push({file,row});
+    }
+    message(`已选择 ${albumJobs.length} 张照片，可在上传期间保存相册。`);
+    if (albumUploadPromise) updateAlbumCount();
+    else runAlbumQueue();
+  }
+  for (const input of albumPickers) input.addEventListener('change', () => {
+    const files = Array.from(input.files);
+    input.value = '';
+    addAlbumFiles(files);
   });
-  byId('album-retry-failed').addEventListener('click', () => { const files = [...albumFailedFiles]; startAlbumUpload(files); });
-  byId('album-discard-failed').addEventListener('click', () => { albumFailedFiles = []; albumRecovery(); message('已放弃失败照片，请保存相册。'); albumState('awaiting-save','请返回编辑面板保存相册'); });
-  byId('album-cancel-pending').addEventListener('click', () => { if (uploading || !confirm('确定放弃本次未保存的相册修改？已上传的文件不会删除。')) return; albumFailedFiles = []; albumRecovery(); loadAlbum(); message('已放弃本次未保存的相册修改。'); albumState('cancelled','已放弃未保存的相册修改'); });
+  const drop = byId('album-drop');
+  drop.addEventListener('dragover', event => {
+    event.preventDefault();
+    if (!albumPickers[0].disabled) drop.classList.add('dragging');
+  });
+  drop.addEventListener('dragleave', event => { if (!drop.contains(event.relatedTarget)) drop.classList.remove('dragging'); });
+  drop.addEventListener('drop', event => {
+    event.preventDefault();
+    drop.classList.remove('dragging');
+    addAlbumFiles(Array.from(event.dataTransfer.files));
+  });
+  byId('album-retry-failed').addEventListener('click', () => {
+    if (!uploading && albumJobs.some(job => job.failed)) runAlbumQueue();
+  });
+  byId('album-discard-failed').addEventListener('click', () => {
+    finishAlbumBatch();
+    message('已放弃失败照片，请保存相册。'); albumState('awaiting-save','请返回编辑面板保存相册');
+  });
+  byId('album-cancel-pending').addEventListener('click', () => {
+    if (uploading || !confirm('确定放弃本次未保存的相册修改？已上传的文件不会删除。')) return;
+    albumJobs.length = 0; albumProgress.replaceChildren(); albumRecovery(); loadAlbum();
+    message('已放弃本次未保存的相册修改。'); albumState('cancelled','已放弃未保存的相册修改');
+  });
   let albumPhotoIndex = -1, albumPhotoOriginal = '', albumPhotoRotation = 0;
   function openAlbumPhoto(index) { if (uploading || !albumImages[index]) return; albumPhotoIndex = index; albumPhotoOriginal = albumImages[index]; albumPhotoRotation = 0; byId('album-photo-error').hidden = true; byId('album-photo-error').textContent = ''; const image = byId('album-photo-large'); image.src = albumPhotoOriginal; image.style.transform = ''; byId('album-photo-editor').hidden = false; byId('album-rotate-left').focus(); }
   function closeAlbumPhoto() { byId('album-photo-editor').hidden = true; byId('album-photo-large').removeAttribute('src'); albumPhotoIndex = -1; }
@@ -372,7 +501,7 @@
     albums.elements.title.readOnly = true; albums.elements.description.readOnly = true; albums.elements.private.disabled = true; albums.elements.publishMode.disabled = true; albums.elements.publishAt.disabled = true; albumBusy(true);
     try {
       if (pendingUpload) { message('照片正在上传，完成后会自动保存，请保持页面打开。'); albumState('saving','照片正在上传，完成后自动保存，请保持页面打开'); await pendingUpload; }
-      if (albumFailedFiles.length) throw new Error('有照片上传失败，请先重试或放弃失败照片');
+      if (albumJobs.length) throw new Error('有照片上传失败，请先重试或放弃失败照片');
       albumState('saving','照片上传完成，正在保存相册…');
       await save({kind:'album',index,title,description,images:[...albumImages],expectedAlbum,private:isPrivate,scheduledAt});
       albums.elements.selection.value = String(index < 0 ? 0 : index); loadAlbum();

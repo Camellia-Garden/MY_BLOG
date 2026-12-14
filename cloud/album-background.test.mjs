@@ -12,7 +12,7 @@ function harness() {
   const saveEnd = source.indexOf("  projects.addEventListener('submit'",saveStart);
   assert.ok(start >= 0 && end > start && saveStart >= 0 && saveEnd > saveStart);
   function node() { return {hidden:false,disabled:false,textContent:'',children:[],listeners:{},addEventListener(name,fn){this.listeners[name]=fn},replaceChildren(){this.children=[]},append(child){this.children.push(child)}}; }
-  const ids={}; for (const id of ['album-retry-failed','album-discard-failed','album-cancel-pending','album-image-file','album-upload-progress','delete-album','moment-service-warning']) ids[id]=node();
+  const ids={}; for (const id of ['album-retry-failed','album-discard-failed','album-cancel-pending','album-image-file','album-files','album-drop','album-count','album-upload-progress','delete-album','moment-service-warning']) ids[id]=node();
   ids['moment-service-warning'].hidden=true;
   const events=[], saves=[], pending=[]; const albums={elements:{selection:{value:'0'},title:{value:'测试相册'},description:{value:'说明'},private:{checked:false},publishMode:{value:'now'},publishAt:{value:''}},listeners:{},addEventListener(name,fn){this.listeners[name]=fn},querySelectorAll(){return [ids['album-retry-failed'],ids['album-discard-failed'],ids['delete-album']]}};
   const submit={form:albums,disabled:false}; const parent={postMessage(data){events.push(data)}}; const window={parent,addEventListener(){}};
@@ -21,6 +21,41 @@ function harness() {
   return {context,albums,ids,events,saves,pending,submit};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
+
+function choose(h,names,id='album-image-file') {
+  const input=h.ids[id];
+  assert.equal(input.disabled,false);
+  input.files=names.map(name=>({name,size:10}));
+  input.listeners.change({target:input});
+}
+
+test('append while busy, include pending slots in the limit and wait for all batches on save',async()=>{
+  const h=harness();
+  choose(h,['a','b']); await flush();
+  choose(h,Array(48).fill('excess')); await flush();
+  assert.equal(h.ids['album-upload-progress'].children.length,2);
+  choose(h,['c','d'],'album-files'); await flush();
+  const saving=h.albums.listeners.submit({preventDefault(){}});
+  assert.equal(h.ids['album-files'].disabled,true);
+  for(let i=0;i<4;i++){
+    assert.equal(h.saves.length,0);
+    h.pending[i].resolve('/'+h.pending[i].file.name); await flush();
+  }
+  await saving;
+  assert.deepEqual(h.saves[0].images,['/old.png','/a','/b','/c','/d']);
+});
+
+test('retry restores the first and middle positions without uploading successes again',async()=>{
+  const h=harness(); h.context.albumImages=[];
+  choose(h,['cover','b','c','d']); await flush();
+  h.pending[1].resolve('/b'); h.pending[0].reject(Error('timeout')); await flush();
+  h.pending[3].resolve('/d'); h.pending[2].reject(Error('timeout')); await flush();
+  h.ids['album-retry-failed'].listeners.click(); await flush();
+  assert.deepEqual(h.pending.slice(4).map(p=>p.file.name),['cover','c']);
+  h.pending[5].resolve('/c'); h.pending[4].resolve('/cover'); await flush();
+  await h.albums.listeners.submit({preventDefault(){}});
+  assert.deepEqual(h.saves[0].images,['/cover','/b','/c','/d']);
+});
 
 test('saving during upload waits for every image before reporting success',async()=>{
   const h=harness(); h.ids['album-image-file'].files=[{name:'one',size:10},{name:'two',size:10}];
