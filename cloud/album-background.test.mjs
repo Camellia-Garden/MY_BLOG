@@ -11,8 +11,8 @@ function harness() {
   const saveStart = source.indexOf("  albums.addEventListener('submit'");
   const saveEnd = source.indexOf("  projects.addEventListener('submit'",saveStart);
   assert.ok(start >= 0 && end > start && saveStart >= 0 && saveEnd > saveStart);
-  function node() { return {hidden:false,disabled:false,textContent:'',children:[],listeners:{},addEventListener(name,fn){this.listeners[name]=fn},replaceChildren(){this.children=[]},append(child){this.children.push(child)}}; }
-  const ids={}; for (const id of ['album-retry-failed','album-discard-failed','album-cancel-pending','album-image-file','album-files','album-drop','album-count','album-upload-progress','delete-album','moment-service-warning']) ids[id]=node();
+  function node() { return {hidden:false,disabled:false,textContent:'',children:[],listeners:{},getAttribute(key){return this[key]},removeAttribute(key){delete this[key]},addEventListener(name,fn){this.listeners[name]=fn},replaceChildren(){this.children=[]},append(child){this.children.push(child)}}; }
+  const ids={}; for (const id of ['album-retry-failed','album-discard-failed','album-cancel-pending','album-image-file','album-files','album-cover-file','album-cover-state','album-cover-preview','album-cover-reset','album-drop','album-count','album-upload-progress','delete-album','moment-service-warning']) ids[id]=node();
   ids['moment-service-warning'].hidden=true;
   const events=[], saves=[], pending=[]; const albums={elements:{selection:{value:'0'},title:{value:'测试相册'},description:{value:'说明'},private:{checked:false},publishMode:{value:'now'},publishAt:{value:''}},listeners:{},addEventListener(name,fn){this.listeners[name]=fn},querySelectorAll(){return [ids['album-retry-failed'],ids['album-discard-failed'],ids['delete-album']]}};
   const submit={form:albums,disabled:false}; const parent={postMessage(data){events.push(data)}}; const window={parent,addEventListener(){}};

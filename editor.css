@@ -18,6 +18,19 @@
 #album-photo-error{color:#a34444;font-size:13px;line-height:1.5}
 
 #album-form{grid-template-columns:minmax(0,1fr)}
+.album-cover-setting{display:grid;grid-template-columns:116px minmax(0,1fr);gap:16px;align-items:center;font-size:13px;color:#456657}
+.album-cover-frame{display:grid;place-items:center;aspect-ratio:4/3;border-radius:10px;background:#789c8e1c;color:#789c8e;font-size:22px;overflow:hidden}
+.album-cover-frame img{width:100%;height:100%;object-fit:cover;min-height:0}
+.album-cover-frame img:not([hidden])+span{display:none}
+.album-cover-options{display:grid;gap:7px}
+.album-cover-options .text-button{min-height:44px;padding:0 6px;color:inherit}
+.album-cover-options small{color:#637c70;font-size:12px}
+body.night-mode .album-cover-setting{color:#c3dbd2}
+@media(max-width:480px){
+  .album-cover-setting{grid-template-columns:76px minmax(0,1fr);gap:12px;align-items:start}
+  .album-cover-options .album-pickers{gap:3px}
+  .album-cover-options .text-button{padding:0 3px}
+}
 #album-drop{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:16px;border:1px dashed #a7c4b6;border-radius:12px;background:#f4faf580;color:#456657;font-size:13px}
 #album-drop.dragging{outline:2px solid #789c8e;background:#e0eee5}
 .album-pickers{display:flex;flex-wrap:wrap;gap:10px}

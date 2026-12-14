@@ -32,6 +32,19 @@ test('background image attachment does not count twice after the article text wa
   assert.equal(updated.activityLog.length,1);
   assert.equal(Object.hasOwn(updated.posts[0],'skipContribution'),false);
 });
+test('album cover is independent, validated and preserved for older clients', () => {
+  const cover='/personal/uploads/11111111-1111-4111-8111-111111111111.jpg';
+  const album={kind:'album',index:-1,title:'album',description:'',images:[]};
+  const created=applyMutation(empty(),{...album,cover});
+  assert.deepEqual(created.albums[0].images,[]);
+  assert.equal(created.albums[0].cover,cover);
+  const update={...album,index:0,expectedAlbum:created.albums[0]};
+  assert.equal(applyMutation(created,update).albums[0].cover,cover);
+  assert.equal(applyMutation(created,{...update,cover:''}).albums[0].cover,undefined);
+  for (const invalid of [null,[],42,'https://invalid.example/p.jpg','/private/files/secret'])
+    assert.throws(()=>applyMutation(created,{...update,cover:invalid}),/路径无效/);
+});
+
 test('album mutations reject stale deletes and invalid image paths', () => {
   const album = {kind:'album',index:-1,title:'相册',description:'',images:[]};
   const created = applyMutation(empty(), album);

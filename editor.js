@@ -36,7 +36,7 @@
   let loadedPostSelection = '', postEditRevision = 0, postSavedRevision = null;
   function loadPost() { const p = data.posts.find(item => item.slug === posts.elements.selection.value); loadedPostSelection = posts.elements.selection.value; for (const key of ['slug','title','category','excerpt','body']) posts.elements[key].value = p?.[key] || ''; observedPostBody = posts.elements.body.value; posts.elements.contentFormat.value = p ? (p.contentFormat || 'legacy') : 'markdown-v2'; posts.elements.body.dispatchEvent(new Event('blog-content-loaded')); posts.elements.tags.value = (p?.tags || []).join(', '); posts.elements.section.value = p ? (p.section === 'talk' ? 'talk' : 'posts') : (params.get('section') === 'talk' ? 'talk' : 'posts'); posts.elements.slug.readOnly = !!p; posts.elements.private.checked = !!p?.private; showSchedule(posts,p); postCover = p?.cover || ''; byId('delete-post').hidden = !p; imagePreviews(); }
   let loadedAlbumSelection = '-1', loadedAlbumSnapshot = null;
-  function loadAlbum() { loadedAlbumSelection = albums.elements.selection.value; const a = data.albums[Number(albums.elements.selection.value)]; loadedAlbumSnapshot = a ? JSON.parse(JSON.stringify(a)) : null; albums.elements.title.value = a?.title || ''; albums.elements.description.value = a?.description || ''; albums.elements.private.checked = !!a?.private; showSchedule(albums,a); albumImages = [...(a?.images || [])]; byId('delete-album').hidden = !a; imagePreviews(); }
+  function loadAlbum() { loadedAlbumSelection = albums.elements.selection.value; const a = data.albums[Number(albums.elements.selection.value)]; loadedAlbumSnapshot = a ? JSON.parse(JSON.stringify(a)) : null; albums.elements.title.value = a?.title || ''; albums.elements.description.value = a?.description || ''; albums.elements.private.checked = !!a?.private; showSchedule(albums,a); albumCover = a?.cover || ''; albumImages = [...(a?.images || [])]; byId('delete-album').hidden = !a; imagePreviews(); }
   function imagePreviews() {
     for (const [id, paths] of [['post-cover-preview', postCover ? [postCover] : []], ['moment-image-preview', momentImages], ['album-image-preview', albumImages]]) {
       const root = byId(id); root.replaceChildren();
@@ -238,7 +238,7 @@
   });
   byId('post-image-file').addEventListener('change', e => { const input=e.target, files=Array.from(input.files), position=posts.elements.body.selectionStart; input.value=''; addPostImageFiles(files,'body',position); });
   byId('moment-image-file').addEventListener('change', e => { if (momentImages.length + e.target.files.length > 9) { message('一条动态最多添加 9 张图片',true); e.target.value = ''; return; } uploadFiles(e.target, async url => { momentImages.push(url); imagePreviews(); }); });
-  const ALBUM_TARGET_BYTES = 5 * 1024 * 1024;
+  const ALBUM_TARGET_BYTES = 2 * 1024 * 1024;
   function readPhoto(source) {
     return new Promise((resolve,reject) => { const image = new Image(); const temporary = source instanceof Blob ? URL.createObjectURL(source) : ''; image.onload = () => { if (temporary) URL.revokeObjectURL(temporary); resolve(image); }; image.onerror = () => { if (temporary) URL.revokeObjectURL(temporary); reject(new Error('无法读取这张图片，请换用 JPG、PNG 或 WebP')); }; image.src = temporary || source; });
   }
@@ -246,7 +246,7 @@
   async function encodePhoto(image, type, rotation = 0) {
     let width = image.naturalWidth, height = image.naturalHeight;
     if (!width || !height) throw new Error('无法读取图片尺寸');
-    const maxPixels = 24000000, maxSide = 10000;
+    const maxPixels = navigator.maxTouchPoints ? 16000000 : 24000000, maxSide = 10000;
     let scale = Math.min(1, Math.sqrt(maxPixels / (width * height)), maxSide / Math.max(width,height));
     const preserveAlpha = type === 'image/png' || type === 'image/webp';
     const outputType = preserveAlpha ? 'image/webp' : 'image/jpeg';
@@ -268,25 +268,49 @@
       if (typeof mime === 'string') file = new File([file],file.name,{type:mime});
     }
     const type = String(file.type || '').toLowerCase();
-    if (type === 'image/gif') { if (file.size > ALBUM_TARGET_BYTES) throw new Error('GIF 动图超过 5 MB，暂不支持自动压缩以免丢失动画'); return file; }
+    if (file.size > ALBUM_TARGET_BYTES && await window.BlogMediaUpload.animated(file)) {
+      return window.BlogMediaUpload.compressAnimation(file,ALBUM_TARGET_BYTES);
+    }
     if (!type.startsWith('image/')) throw new Error('请选择图片文件');
-    if (file.size <= ALBUM_TARGET_BYTES && ['image/png','image/jpeg','image/webp'].includes(type)) return file;
+    if (file.size <= ALBUM_TARGET_BYTES && ['image/png','image/jpeg','image/webp','image/gif'].includes(type)) return file;
     return encodePhoto(await readPhoto(file),type);
   }
   let albumUploadPromise = null, albumSavePending = false;
   // Keep selection order independent of network completion and retry order.
+  let albumCover = '';
   const albumJobs = [];
+  const coverPicker = byId('album-cover-file');
+  const coverReset = byId('album-cover-reset');
+  function updateAlbumCover(locked) {
+    const job = albumJobs.find(job => job.cover);
+    const source = job?.url || albumCover || albumImages[0];
+    const preview = byId('album-cover-preview');
+    preview.hidden = !source;
+    if (source) {
+      const url = source + '?w=480';
+      if (preview.getAttribute('src') !== url) preview.src = url;
+    } else preview.removeAttribute('src');
+    byId('album-cover-state').textContent = job?.failed ? '封面上传失败，原设置已保留'
+      : job && !job.url ? '正在上传独立封面…'
+      : albumCover || job?.url ? '已使用独立封面' : '默认使用第一张照片';
+    coverPicker.disabled = locked || !!job;
+    coverReset.hidden = !albumCover || !!job;
+    coverReset.disabled = locked;
+  }
+  function photoCount() {
+    return albumImages.length + albumJobs.filter(job => !job.cover).length;
+  }
   const albumPickers = [byId('album-image-file'),byId('album-files')];
   const albumProgress = byId('album-upload-progress');
   function updateAlbumCount() {
-    const total = albumImages.length + albumJobs.length;
+    const total = photoCount();
     const done = albumJobs.filter(job => job.url).length;
     const failed = albumJobs.filter(job => job.failed).length;
     const status = albumJobs.length ? ` · 已上传 ${done}/${albumJobs.length}${failed ? '，失败 ' + failed + ' 张' : ''}` : '';
     byId('album-count').textContent = `共 ${total} 张，还能添加 ${50 - total} 张${status}`;
-    for (const picker of albumPickers) {
-      picker.disabled = total >= 50 || albumSavePending || (albums.elements.selection.disabled && !albumUploadPromise) || (!albumUploadPromise && !!failed);
-    }
+    const locked = albumSavePending || (!albumUploadPromise && (albums.elements.selection.disabled || !!failed));
+    for (const picker of albumPickers) picker.disabled = total >= 50 || locked;
+    updateAlbumCover(locked);
   }
   function albumState(state, text) {
     window.blogAlbumUnsaved = state !== 'saved' && state !== 'cancelled';
@@ -306,7 +330,11 @@
     document.querySelectorAll('button[type=submit]').forEach(button => button.disabled = (busy && !(button.form === albums && albumUploadPromise && !albumSavePending)) || (button.form === moments && !byId('moment-service-warning').hidden));
   }
   function finishAlbumBatch() {
-    albumImages.push(...albumJobs.map(job => job.url).filter(Boolean));
+    for (const job of albumJobs) {
+      if (!job.url) continue;
+      if (job.cover) albumCover = job.url;
+      else albumImages.push(job.url);
+    }
     albumJobs.length = 0;
     albumProgress.replaceChildren();
     albumRecovery();
@@ -371,19 +399,20 @@
     })();
     albumBusy(true);
   }
-  function addAlbumFiles(files) {
+  function addAlbumFiles(files, cover = false) {
     if (!files.length || albumSavePending) return;
     if (uploading && !albumUploadPromise) { message('正在处理其他文件，请稍后添加照片。',true); return; }
     if (!albumUploadPromise && albumJobs.length) { message('请先重试或放弃之前上传失败的照片。',true); return; }
-    const remaining = 50 - albumImages.length - albumJobs.length;
-    if (files.length > remaining) { message(`每本相册最多 50 张，还能添加 ${remaining} 张。请重新选择。`,true); return; }
+    if (cover && (files.length !== 1 || albumJobs.some(job => job.cover))) { message('请单独选择一张封面。',true); return; }
+    const remaining = 50 - photoCount();
+    if (!cover && files.length > remaining) { message(`每本相册最多 50 张，还能添加 ${remaining} 张。请重新选择。`,true); return; }
     for (const file of files) {
       const row = document.createElement('div');
       row.textContent = `${file.name}：等待上传`;
       albumProgress.append(row);
-      albumJobs.push({file,row});
+      albumJobs.push({file,row,cover});
     }
-    message(`已选择 ${albumJobs.length} 张照片，可在上传期间保存相册。`);
+    message(cover ? '已选择独立封面，可在上传期间保存相册。' : `已添加 ${files.length} 张照片，可在上传期间保存相册。`);
     if (albumUploadPromise) updateAlbumCount();
     else runAlbumQueue();
   }
@@ -391,6 +420,17 @@
     const files = Array.from(input.files);
     input.value = '';
     addAlbumFiles(files);
+  });
+  coverPicker.addEventListener('change', () => {
+    const files = Array.from(coverPicker.files);
+    coverPicker.value = '';
+    addAlbumFiles(files,true);
+  });
+  coverReset.addEventListener('click', () => {
+    albumCover = '';
+    updateAlbumCount();
+    message('已恢复默认封面，请保存相册。');
+    if (!albumUploadPromise) albumState('awaiting-save','请保存相册以应用默认封面');
   });
   const drop = byId('album-drop');
   drop.addEventListener('dragover', event => {
@@ -426,7 +466,7 @@
     if (!albumPhotoRotation) { closeAlbumPhoto(); return; }
     if (/\.gif(?:$|[?#])/i.test(albumPhotoOriginal)) { message('GIF 动图暂不支持旋转，以免丢失动画',true); closeAlbumPhoto(); return; }
     const index = albumPhotoIndex, original = albumPhotoOriginal, rotation = albumPhotoRotation; albumBusy(true); message('正在处理照片方向…');
-    try { const response = await fetch(original); if (!response.ok) throw new Error('无法读取原照片'); const source = await response.blob(); if (source.type === 'image/gif') throw new Error('GIF 动图暂不支持旋转，以免丢失动画'); const result = await encodePhoto(await readPhoto(source),source.type,rotation); const url = await upload(result); if (albumImages[index] !== original) throw new Error('相册已变化，请重新操作'); albumImages[index] = url; closeAlbumPhoto(); imagePreviews(); message('照片已旋转，请保存相册。'); }
+    try { const response = await fetch(original); if (!response.ok) throw new Error('无法读取原照片'); const source = await response.blob(); if (await window.BlogMediaUpload.animated(source)) throw new Error('动图暂不支持旋转，以免丢失动画'); const result = await encodePhoto(await readPhoto(source),source.type,rotation); const url = await upload(result); if (albumImages[index] !== original) throw new Error('相册已变化，请重新操作'); albumImages[index] = url; closeAlbumPhoto(); imagePreviews(); message('照片已旋转，请保存相册。'); }
     catch(error) { const errorBox = byId('album-photo-error'); errorBox.textContent = error.message || '旋转失败'; errorBox.hidden = false; message(error.message || '旋转失败',true); }
     finally { albumBusy(false); }
   });
@@ -503,7 +543,7 @@
       if (pendingUpload) { message('照片正在上传，完成后会自动保存，请保持页面打开。'); albumState('saving','照片正在上传，完成后自动保存，请保持页面打开'); await pendingUpload; }
       if (albumJobs.length) throw new Error('有照片上传失败，请先重试或放弃失败照片');
       albumState('saving','照片上传完成，正在保存相册…');
-      await save({kind:'album',index,title,description,images:[...albumImages],expectedAlbum,private:isPrivate,scheduledAt});
+      await save({kind:'album',index,title,description,images:[...albumImages],cover:albumCover,expectedAlbum,private:isPrivate,scheduledAt});
       albums.elements.selection.value = String(index < 0 ? 0 : index); loadAlbum();
       albumState('saved','相册保存完成');
     } catch(error) { if (error.saveSucceeded) { message(error.message,true); albumState('saved','相册已保存，请刷新页面查看'); } else { message(error.message,true); albumState('failed',error.message || '保存失败，请返回编辑面板检查'); } }

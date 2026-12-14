@@ -36,6 +36,24 @@ test('private posts, albums, moments, projects and unpublished uploads stay unav
  const state=await readState(env.DB); assert.equal(state.data.activityLog.length,0); assert.deepEqual(state.data.activity,{});
 });
 
+test('a standalone cover follows album visibility and cannot be fetched after reset',async()=>{
+ const {env,cookie}=await setup();
+ const uploaded=await worker.fetch(req('/api/image',{method:'POST',headers:{Origin:origin,Cookie:cookie,'X-Blog-Editor':'1','Content-Type':'image/png'},body:Uint8Array.from([137,80,78,71,13,10,26,10])}),env);
+ const {url}=await uploaded.json();
+ const draft={kind:'album',index:-1,title:'cover-only',description:'',images:[],cover:url,private:true};
+ assert.equal((await save(env,cookie,draft)).status,200);
+ assert.equal((await worker.fetch(req(url),env)).status,404);
+ assert(!(await (await worker.fetch(req('/blog-data.js?view=summary'),env)).text()).includes(url));
+ assert.equal((await save(env,cookie,{...draft,index:0,private:false})).status,200);
+ const album=(await readState(env.DB)).data.albums[0];
+ assert.match(album.cover,/^\/public\/images\//);
+ assert.deepEqual(album.images,[]);
+ assert((await (await worker.fetch(req('/blog-data.js?view=summary'),env)).text()).includes(album.cover));
+ assert.equal((await worker.fetch(req(album.cover),env)).status,200);
+ assert.equal((await save(env,cookie,{...draft,index:0,private:false,cover:''})).status,200);
+ assert.equal((await worker.fetch(req(album.cover),env)).status,404);
+});
+
 test('publishing and privatizing copies assets across access boundaries',async()=>{
  const {env,cookie}=await setup(); const png=Uint8Array.from([137,80,78,71,13,10,26,10,0,0]);
  const upload=await worker.fetch(req('/api/image',{method:'POST',headers:{Origin:origin,Cookie:cookie,'X-Blog-Editor':'1','Content-Type':'image/png'},body:png}),env); const {url:privateUrl}=await upload.json();

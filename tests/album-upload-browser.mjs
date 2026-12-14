@@ -130,6 +130,55 @@ try {
       await submit.click();await page.waitForFunction(()=>window.blogAlbumUnsaved===false);
       assert.equal((await saved())[0].images.length,50);
     });
+    const custom=page.locator('#album-cover-file'),reset=page.locator('#album-cover-reset');
+    const preview=page.locator('#album-cover-preview');
+    const limit=2*1024*1024;
+    const big={name:'large.png',mimeType:'image/png',buffer:await readFile(new URL('../assets/wallpaper.png',import.meta.url))};
+    assert(big.buffer.length>limit);
+    const saveAlbum=async()=>{await submit.click();await page.waitForFunction(()=>window.blogAlbumUnsaved===false);return (await saved())[0];};
+    await check('custom cover works at 50 photos, compresses and reopens without entering the album',async()=>{
+      const before=(await saved())[0];
+      assert(await custom.isEnabled());assert.equal(await preview.getAttribute('src'),before.images[0]+'?w=480');
+      const chooser=page.waitForEvent('filechooser');
+      if(mobile)await custom.tap();else await custom.click();
+      const dialog=await chooser;assert(!dialog.isMultiple());await dialog.setFiles(big);
+      const after=await saveAlbum();
+      assert.deepEqual(after.images,before.images);assert(after.cover&&!after.images.includes(after.cover));
+      const bytes=bucket.get(after.cover.slice(1)).body;assert(bytes.length<=limit);assert.equal((await sharp(bytes).metadata()).width,1983);
+      await page.reload();await page.locator('#album-form select[name=selection]').selectOption('0');
+      await reset.waitFor();assert.equal(await preview.getAttribute('src'),after.cover+'?w=480');
+      await page.locator('.album-cover-setting').evaluate(el=>el.scrollIntoView({block:'center'}));
+      await page.screenshot({path:fileURLToPath(new URL(name+'-cover.png',dir)),scale:'css'});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    });
+    await check('failed cover replacement retains prior cover and reset returns to the first photo',async()=>{
+      const before=(await saved())[0];
+      await custom.setInputFiles({name:'broken.png',mimeType:'image/png',buffer:Buffer.from('broken')});
+      await page.locator('#album-discard-failed').click();
+      assert.equal(await preview.getAttribute('src'),before.cover+'?w=480');
+      assert.equal((await saveAlbum()).cover,before.cover);
+      await reset.click();assert.equal(await preview.getAttribute('src'),before.images[0]+'?w=480');
+      const after=await saveAlbum();assert(!after.cover);assert.deepEqual(after.images,before.images);
+    });
+    await check('mixed pending cover and photos, 2 MiB boundary and animation timing',async()=>{
+      await page.locator('#album-form select[name=selection]').selectOption('-1');
+      await page.locator('#album-form input[name=title]').fill('boundary');
+      const fixed={...files[2],buffer:Buffer.concat([files[2].buffer,Buffer.alloc(limit-files[2].buffer.length)])};
+      const gif=await sharp(Buffer.from([255,0,0,0,255,0,0,0,255,255,255,0]),{raw:{width:2,height:2,channels:3,pageHeight:1}}).gif({loop:0,delay:[200,300]}).toBuffer();
+      gate=new Promise(resolve=>release=resolve);
+      await custom.setInputFiles(files[0]);
+      await picker.setInputFiles([fixed,big,{name:'motion.gif',mimeType:'image/gif',buffer:Buffer.concat([gif,Buffer.alloc(limit)])}]);
+      assert.match(await page.locator('#album-count').innerText(),/共 3 张/);
+      await submit.click();release();
+      await page.waitForFunction(()=>window.blogAlbumUnsaved===false || !document.querySelector('#album-retry-failed').hidden);
+      assert(await page.locator('#album-retry-failed').isHidden(),await page.locator('#album-upload-progress').innerText());
+      const album=(await saved())[0],bytes=album.images.map(url=>bucket.get(url.slice(1)).body);
+      assert.equal(bytes.length,3);assert.deepEqual(bytes[0],fixed.buffer);
+      assert(bytes[1].length<=limit&&bytes[2].length<=limit);
+      const meta=await sharp(bytes[2],{animated:true}).metadata();
+      assert.equal(meta.pages,2);assert.deepEqual(meta.delay,[200,300]);assert.equal(meta.loop,0);
+      assert.deepEqual(bucket.get(album.cover.slice(1)).body,files[0].buffer);
+    });
     await page.close();
   }
   await writeFile(new URL('results.json',dir),JSON.stringify({passed:true,results},null,2));

@@ -220,7 +220,9 @@ http.createServer(async (req,res) => {
           const old = index < 0 ? null : data.albums[index];
           if (index >= 0 && payload.expectedAlbum !== undefined && JSON.stringify(old) !== JSON.stringify(payload.expectedAlbum)) throw new Error('相册已在其他位置更新，请刷新后重试');
           const scheduling = scheduleValue(old);
-          const next = {...(old?.id || scheduling.scheduledAt ? {id:old?.id || crypto.randomUUID()} : {}),...scheduling,title,description,date:old?.date || today(),images:checked,private:privateValue(old)};
+          // Older clients omit cover. Only an explicit empty value resets it.
+          const cover = imagePath(payload.cover === undefined ? (old?.cover || '') : payload.cover);
+          const next = {...(old?.id || scheduling.scheduledAt ? {id:old?.id || crypto.randomUUID()} : {}),...scheduling,title,description,date:old?.date || today(),images:checked,...(cover ? {cover} : {}),private:privateValue(old)};
           if (next.id && (next.private || old?.private)) setHistoryPrivacy('album',next.id,next.private);
           if (index < 0) data.albums.unshift(next); else data.albums[index] = next;
         } else if (payload.kind === 'home') {
