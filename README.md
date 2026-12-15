@@ -4,6 +4,14 @@
 
 首页采用最终确定的布局：全屏封面、个人介绍与角色展示、近期文章，以及下方的陪伴时光。封面文字、署名和壁纸可在首页“编辑此页”中修改；壁纸最多 3 MB，留空使用示例壁纸。鼠标在封面向下滚动时会进入首页内容，之后保持普通滚动。
 
+## 小狐仙 Live2D
+
+公共模板 `index.html` 只引入一次 `companion-loader.js`。它在首屏绘制后异步加载 [Live2D 主分支的组件](https://cdn.jsdelivr.net/gh/Camellia-Garden/Live2D@main/production/widget/fox-spirit.js)。站内切页沿用同一实例，昼夜切换通过 `body.night-mode` 同步衣装。
+
+以后更新动作、模型或交互时，在 [Live2D 仓库](https://github.com/Camellia-Garden/Live2D/blob/main/HANDOFF.md) 重新构建并将 `production/widget/fox-spirit.js` 一起推送到 `main`。路径和主题接口兼容时，等 CDN 缓存更新后重新加载博客即可。只改工程或源码不会更新已发布的组件。
+
+如需临时固定到已验证版本，可将 `index.html` 中的 `Live2D@main` 改回 `Live2D@72dbaf99361728888fe1060bad70ed4bd62d7abf`，再部署博客。
+
 ## 启动与编辑
 
 安装 Node.js 后，双击 `打开博客编辑器.bat`，等待浏览器打开博客；也可以在项目目录执行 `node editor-server.cjs`，然后访问 <http://127.0.0.1:4173/>。保持命令行窗口打开，关闭它会停止本地网站；也可双击 `停止博客编辑器.bat` 停止服务，之后需要重新打开编辑器。
