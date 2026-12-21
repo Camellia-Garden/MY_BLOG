@@ -47,8 +47,24 @@ function recordUpdate(data, entry) {
   if (!Array.isArray(data.activityLog)) throw new Error('更新日志格式无效，请先检查本地数据');
   data.activityLog.unshift({id:crypto.randomUUID(),at:nowMinute(),...entry});
 }
-function text(value, max = 5000) { if (typeof value !== 'string' || value.length > max) throw new Error('输入内容无效或过长'); return value.trim(); }
-function list(value) { if (!Array.isArray(value) || value.length > 30) throw new Error('标签格式无效'); return value.map(v => text(v, 40)).filter(Boolean); }
+function inputType(value) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+function checkedText(value, max, field) {
+  const invalid = '输入内容无效或过长';
+  if (typeof value !== 'string') throw new Error(field ? `${field}类型错误：应为字符串，实际类型为 ${inputType(value)}` : invalid);
+  if (value.length > max) throw new Error(field ? `${field}过长：实际长度 ${value.length}，最多允许 ${max}` : invalid);
+  return value;
+}
+function text(value, max = 5000, field) { return checkedText(value, max, field).trim(); }
+function list(value, field) {
+  const invalid = '标签格式无效';
+  if (!Array.isArray(value)) throw new Error(field ? `${field}类型错误：应为数组，实际类型为 ${inputType(value)}` : invalid);
+  if (value.length > 30) throw new Error(field ? `${field}数量超限：实际 ${value.length} 项，最多允许 30 项` : invalid);
+  return value.map((entry, index) => text(entry, 40, field && `${field}第 ${index + 1} 项`)).filter(Boolean);
+}
 function imagePath(value) { if (typeof value !== 'string' || (value && !/^\/(?:personal\/uploads|private\/images|public\/images)\/[a-f0-9-]{36}\.(png|jpg|webp|gif)$/.test(value))) throw new Error('图片路径无效'); return value; }
 function postBody(post) {
   if (typeof post.body === 'string') return post.body;
@@ -163,10 +179,10 @@ http.createServer(async (req,res) => {
           if (typeof payload.coverWallpaper === 'string') { const wall = payload.coverWallpaper; if (wall.length > 4200000 || (wall && !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(wall))) throw new Error('壁纸格式无效或图片过大'); data.settings ||= {}; data.settings.coverWallpaper = wall; }
         } else if (payload.kind === 'post') {
           if (!Array.isArray(data.posts)) data.posts = initial.posts;
-          const slug = text(payload.slug,80); if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error('文章标识只能包含小写字母、数字和连字符');
-          const title = text(payload.title,150);
-          if (typeof payload.body !== 'string' || payload.body.length > 200000) throw new Error('输入内容无效或过长');
-          const content = payload.body; if (!title || (!content.trim() && payload.backgroundImagePending !== true)) throw new Error('请填写标题和文章内容');
+          const slug = text(payload.slug,80,'文章标识'); if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error('文章标识只能包含小写字母、数字和连字符');
+          const title = text(payload.title,150,'文章标题');
+          const content = checkedText(payload.body,200000,'文章正文');
+          if (!title || (!content.trim() && payload.backgroundImagePending !== true)) throw new Error('请填写标题和文章内容');
           const index = data.posts.findIndex(p => p.slug === slug), old = data.posts[index];
           const contentFormat = payload.contentFormat === undefined ? old?.contentFormat : payload.contentFormat;
           if (contentFormat !== undefined && !['legacy','markdown-v2'].includes(contentFormat)) throw new Error('文章格式无效');
@@ -174,7 +190,7 @@ http.createServer(async (req,res) => {
           const section = payload.section === undefined ? (old?.section === 'talk' ? 'talk' : 'posts') : payload.section;
           if (!['posts','talk'].includes(section)) throw new Error('文章栏目无效');
           const isPrivate = privateValue(old);
-          const next = {...scheduleValue(old),private:isPrivate,slug,title,date:old?.date || nowMinute(),category:text(payload.category,40) || '随笔',tags:list(payload.tags),excerpt:text(payload.excerpt,300),reading:old?.reading || '阅读文章',body:content,cover,section};
+          const next = {...scheduleValue(old),private:isPrivate,slug,title,date:old?.date || nowMinute(),category:text(payload.category,40,'文章分类') || '随笔',tags:list(payload.tags,'文章标签'),excerpt:text(payload.excerpt,300,'文章摘要'),reading:old?.reading || '阅读文章',body:content,cover,section};
           const comparable = old && {...(old.scheduledAt ? {scheduledAt:old.scheduledAt,scheduledId:old.scheduledId} : {}),private:!!old.private,slug:old.slug,title:old.title,date:old.date,category:old.category,tags:old.tags || [],excerpt:old.excerpt,reading:old.reading || '阅读文章',body:postBody(old),cover:old.cover || '',section:old.section === 'talk' ? 'talk' : 'posts'};
           if (contentFormat) next.contentFormat = contentFormat;
           if (comparable && old.contentFormat) comparable.contentFormat = old.contentFormat;

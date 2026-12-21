@@ -15,6 +15,41 @@ test('post create, update and stale deletion preserve other content', () => {
   assert.equal(updated.activityLog[0].action, 'update');
   assert.throws(() => applyMutation(updated, {kind:'delete-post',slug:'missing'}), /不存在/);
 });
+test('study article validation reports the field, actual type or length, and existing limit', () => {
+  const payload = {kind:'post', slug:'study-notes', title:'研习笔记', body:'正文', category:'随笔', tags:[], excerpt:'', section:'posts'};
+  for (const [field, label, limit] of [
+    ['slug','文章标识',80], ['title','文章标题',150], ['body','文章正文',200000],
+    ['category','文章分类',40], ['excerpt','文章摘要',300],
+  ]) {
+    assert.doesNotThrow(() => applyMutation(empty(), {...payload, [field]:'a'.repeat(limit)}));
+    assert.throws(() => applyMutation(empty(), {...payload, [field]:'a'.repeat(limit) + ' '}), {
+      message:`${label}过长：实际长度 ${limit + 1}，最多允许 ${limit}`,
+    });
+  }
+  for (const [body, type] of [[undefined,'undefined'], [null,'null'], [12,'number'], [[], 'array'], [{},'object']]) {
+    assert.throws(() => applyMutation(empty(), {...payload, body}), {
+      message:`文章正文类型错误：应为字符串，实际类型为 ${type}`,
+    });
+  }
+  assert.throws(() => applyMutation(empty(), {...payload, tags:'放大电路'}), {
+    message:'文章标签类型错误：应为数组，实际类型为 string',
+  });
+  assert.throws(() => applyMutation(empty(), {...payload, tags:Array(31).fill('放大电路')}), {
+    message:'文章标签数量超限：实际 31 项，最多允许 30 项',
+  });
+  assert.throws(() => applyMutation(empty(), {...payload, tags:['放大电路',false]}), {
+    message:'文章标签第 2 项类型错误：应为字符串，实际类型为 boolean',
+  });
+  assert.throws(() => applyMutation(empty(), {...payload, tags:['放大电路','放'.repeat(41)]}), {
+    message:'文章标签第 2 项过长：实际长度 41，最多允许 40',
+  });
+  const body = ' \n   研习录正文  \n ';
+  const tags = Array(30).fill('放'.repeat(40));
+  const [saved] = applyMutation(empty(), {...payload, body, tags}).posts;
+  assert.equal(saved.body, body);
+  assert.deepEqual(saved.tags, tags);
+  assert.throws(() => applyMutation(empty(), {...payload, slug:'无效'}), /文章标识只能包含/);
+});
 test('pending inline images allow a temporary empty body without persisting upload metadata', () => {
   const payload = {kind:'post',slug:'image-only',title:'图片文章',body:'',category:'随笔',tags:[],excerpt:'',cover:'',section:'posts',backgroundImagePending:true};
   const created = applyMutation(empty(),payload);

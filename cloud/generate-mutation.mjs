@@ -2,6 +2,10 @@
 // validation and editing rules. Does not alter the user's project or data.
 import { readFile, writeFile } from 'node:fs/promises';
 const source = await readFile(new URL('../editor-server.cjs', import.meta.url), 'utf8');
+const validationStart = source.indexOf('function inputType(value) {');
+const validationEnd = source.indexOf('function imagePath(value) {', validationStart);
+if (validationStart < 0 || validationEnd < 0) throw new Error('The input validators moved; inspect them before adapting.');
+const validators = source.slice(validationStart, validationEnd);
 const start = source.indexOf('        data.activity ||= {};');
 const end = source.indexOf('        writeData(data); reply(res,200,{ok:true});', start);
 if (start < 0 || end < 0) throw new Error('The local editor structure changed; inspect it before adapting.');
@@ -23,9 +27,7 @@ function recordUpdate(data, entry) {
   if (!Array.isArray(data.activityLog)) throw new Error('更新日志格式无效');
   data.activityLog.unshift({id:crypto.randomUUID(), at:nowMinute(), ...entry});
 }
-function text(value, max = 5000) { if (typeof value !== 'string' || value.length > max) throw new Error('输入内容无效或过长'); return value.trim(); }
-function list(value) { if (!Array.isArray(value) || value.length > 30) throw new Error('标签格式无效'); return value.map(v => text(v, 40)).filter(Boolean); }
-function imagePath(value) { if (typeof value !== 'string' || (value && !/^\/(?:personal\/uploads|private\/images|public\/images)\/[a-f0-9-]{36}\.(png|jpg|webp|gif)$/.test(value))) throw new Error('图片路径无效'); return value; }
+${validators}function imagePath(value) { if (typeof value !== 'string' || (value && !/^\/(?:personal\/uploads|private\/images|public\/images)\/[a-f0-9-]{36}\.(png|jpg|webp|gif)$/.test(value))) throw new Error('图片路径无效'); return value; }
 function postBody(post) { if (typeof post.body !== 'string') throw new Error('文章正文尚未迁移'); return post.body; }
 export function applyMutation(original, payload) {
   if (!original || typeof original !== 'object' || !payload || typeof payload !== 'object') throw new Error('请求数据无效');
